@@ -127,11 +127,15 @@ def download_or_fetch(
     if progress_callback:
         progress_callback(1, "Fetching video metadata...")
 
+    cookie_file = DOWNLOADS_DIR.parent / "cookies.txt"
     ydl_opts_meta = {
         'quiet': True,
         'no_warnings': True,
         'skip_download': True,
     }
+    if cookie_file.exists():
+        logger.info(f"Using cookies file: {cookie_file}")
+        ydl_opts_meta['cookiefile'] = str(cookie_file)
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts_meta) as ydl:
@@ -140,8 +144,10 @@ def download_or_fetch(
         err_msg = str(e)
         if "Private video" in err_msg:
             raise ValueError("This video is private. Please provide a public link.")
-        elif "Sign in to confirm" in err_msg or "age" in err_msg.lower():
-            raise ValueError("This video requires sign-in / age verification and cannot be downloaded.")
+        elif "Sign in to confirm" in err_msg or "bot" in err_msg.lower():
+            raise ValueError("YouTube temporarily flagged this link with an anti-bot check due to high traffic. Try another video link or live stream!")
+        elif "age" in err_msg.lower():
+            raise ValueError("This video is age-restricted and requires account login.")
         elif "The read operation timed out" in err_msg or "network" in err_msg.lower():
             raise ValueError(f"Network error while connecting to video source: {err_msg}")
         else:
@@ -225,6 +231,8 @@ def download_or_fetch(
         'concurrent_fragment_downloads': 5,
         'buffersize': 1024 * 1024,
     }
+    if cookie_file.exists():
+        ydl_opts_download['cookiefile'] = str(cookie_file)
 
     if range_tuple:
         ydl_opts_download['download_ranges'] = yt_dlp.utils.download_range_func(None, [range_tuple])

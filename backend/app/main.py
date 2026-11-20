@@ -262,16 +262,32 @@ def create_new_job(req: CreateJobRequest, request: Request):
 @app.get("/api/jobs")
 def get_jobs_list(request: Request):
     user_id = request.headers.get("x-user-id")
-    jobs = list_jobs(user_id=user_id, limit=30)
+    admin_key = request.headers.get("x-admin-key")
+    
+    # Strict isolation: Admin sees all jobs; regular users only see their own private jobs
+    if admin_key == ADMIN_SECRET_KEY:
+        jobs = list_jobs(limit=50)
+    elif user_id and user_id.strip() and user_id.strip() != "anonymous":
+        jobs = list_jobs(user_id=user_id.strip(), limit=30)
+    else:
+        # Never leak other users' clips or jobs to an unauthenticated visitor
+        return []
+
     for j in jobs:
         j["log_lines"] = j.get("log", [])
     return jobs
 
 @app.get("/api/jobs/{job_id}")
-def get_job_status(job_id: str):
+def get_job_status(job_id: str, request: Request):
     job = get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+
+    user_id = request.headers.get("x-user-id")
+    admin_key = request.headers.get("x-admin-key")
+    if admin_key != ADMIN_SECRET_KEY and user_id and job.get("user_id") not in (user_id.strip(), "anonymous"):
+        raise HTTPException(status_code=403, detail="Private job: access restricted to owner.")
+
     job["log_lines"] = job.get("log", [])
     if job.get("status") == "queued":
         # Calculate real position in queue
@@ -286,10 +302,15 @@ def get_job_status(job_id: str):
     return job
 
 @app.get("/api/jobs/{job_id}/clips")
-def get_clips_for_job_route(job_id: str):
+def get_clips_for_job_route(job_id: str, request: Request):
     job = get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+
+    user_id = request.headers.get("x-user-id")
+    admin_key = request.headers.get("x-admin-key")
+    if admin_key != ADMIN_SECRET_KEY and user_id and job.get("user_id") not in (user_id.strip(), "anonymous"):
+        raise HTTPException(status_code=403, detail="Private clips: access restricted to owner.")
 
     clips = get_clips_for_job(job_id)
     # Add web-accessible file paths

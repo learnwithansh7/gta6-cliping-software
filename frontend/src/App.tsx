@@ -144,20 +144,39 @@ export const App: React.FC = () => {
     } catch {}
   };
 
+  const getUserId = (): string => {
+    let uid = localStorage.getItem('gta_clipper_user_id');
+    if (!uid) {
+      uid = 'usr_' + Math.random().toString(36).substring(2, 9) + '_' + Date.now().toString(36);
+      localStorage.setItem('gta_clipper_user_id', uid);
+    }
+    return uid;
+  };
+
   const fetchPastJobs = async () => {
     try {
-      const res = await fetch('/api/jobs');
+      const res = await fetch('/api/jobs', {
+        headers: { 'X-User-Id': getUserId() }
+      });
       if (res.ok) {
         const list: Job[] = await res.json();
         setPastJobs(list);
-        if (list.length > 0 && !activeJobId) {
-          // Default to latest finished job if present
-          const latest = list[0];
-          setActiveJobId(latest.id);
-          setCurrentJob(latest);
-          if (latest.status === 'done') {
-            fetchClips(latest.id);
+        if (list.length > 0) {
+          if (!activeJobId) {
+            // Default to user's latest finished job if present
+            const latest = list[0];
+            setActiveJobId(latest.id);
+            setCurrentJob(latest);
+            if (latest.status === 'done') {
+              fetchClips(latest.id);
+            }
           }
+        } else {
+          // If this user has no jobs, never show other users' clips or jobs
+          setPastJobs([]);
+          setClips([]);
+          setActiveJobId(null);
+          setCurrentJob(null);
         }
       }
     } catch {}
@@ -165,7 +184,9 @@ export const App: React.FC = () => {
 
   const fetchClips = async (jobId: string) => {
     try {
-      const res = await fetch(`/api/jobs/${jobId}/clips`);
+      const res = await fetch(`/api/jobs/${jobId}/clips`, {
+        headers: { 'X-User-Id': getUserId() }
+      });
       if (res.ok) {
         const data = await res.json();
         setClips(data.clips || []);
