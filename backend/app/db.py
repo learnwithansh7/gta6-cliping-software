@@ -56,6 +56,17 @@ def init_db() -> None:
                 FOREIGN KEY (job_id) REFERENCES jobs (id) ON DELETE CASCADE
             )
         """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS visitors (
+                ip TEXT PRIMARY KEY,
+                user_agent TEXT,
+                country TEXT DEFAULT 'IN',
+                first_seen TEXT NOT NULL,
+                last_seen TEXT NOT NULL,
+                visit_count INTEGER DEFAULT 1
+            )
+        """)
         conn.commit()
 
 def create_job(job_id: str, url: str, options: Dict[str, Any], user_id: str = "anonymous") -> Dict[str, Any]:
@@ -247,6 +258,127 @@ def reset_interrupted_jobs() -> None:
             WHERE status IN ({placeholders})
         """, active_statuses)
         conn.commit()
+
+def record_visitor(ip: str, user_agent: Optional[str] = None, country: Optional[str] = None) -> None:
+    """Record an external visitor IP in the visitors table."""
+    now = datetime.now(timezone.utc).isoformat()
+    clean_ip = ip.strip()
+    if not clean_ip or clean_ip in ("127.0.0.1", "localhost", "::1"):
+        return
+
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT ip, visit_count FROM visitors WHERE ip = ?", (clean_ip,))
+        row = cursor.fetchone()
+        if row:
+            cursor.execute("""
+                UPDATE visitors 
+                SET last_seen = ?, 
+                    visit_count = visit_count + 1,
+                    user_agent = COALESCE(?, user_agent),
+                    country = COALESCE(?, country)
+                WHERE ip = ?
+            """, (now, user_agent, country, clean_ip))
+        else:
+            cursor.execute("""
+                INSERT INTO visitors (ip, user_agent, country, first_seen, last_seen, visit_count)
+                VALUES (?, ?, ?, ?, ?, 1)
+            """, (clean_ip, user_agent, country or "IN", now, now))
+        conn.commit()
+
+def get_admin_stats() -> Dict[str, Any]:
+    """Aggregate real-time metrics for admin live counter."""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+
+        # Unique visitors count
+        cursor.execute("SELECT COUNT(*) FROM visitors")
+        total_visitors = cursor.fetchone()[0]
+
+        # Recent visitors (last 20)
+        cursor.execute("""
+            SELECT ip, user_agent, country, first_seen, last_seen, visit_count
+            FROM visitors
+            ORDER BY last_seen DESC
+            LIMIT 20
+        """)
+        recent_visitors = [
+            {
+                "ip": r["ip"],
+                "user_agent": r["user_agent"] or "Web Browser",
+                "country": r["country"] or "IN",
+                "first_seen": r["first_seen"],
+                "last_seen": r["last_seen"],
+                "visit_count": r["visit_count"]
+            }
+            for r in cursor.fetchall()
+        ]
+
+        # Unique creators
+        cursor.execute("SELECT COUNT(DISTINCT user_id) FROM jobs WHERE user_id IS NOT NULL AND user_id != ''")
+        total_creators = cursor.fetchone()[0]
+
+        # Total jobs
+        cursor.execute("SELECT COUNT(*) FROM jobs")
+        total_jobs = cursor.fetchone()[0]
+
+        # Jobs by status
+        cursor.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status")
+        status_counts = dict(cursor.fetchall())
+
+        # Total clips
+        cursor.execute("SELECT COUNT(*) FROM clips")
+        total_clips = cursor.fetchone()[0]
+
+        # Top active users
+        cursor.execute("""
+            SELECT user_id, COUNT(*) as cnt, MAX(created_at) as last_active
+            FROM jobs
+            WHERE user_id IS NOT NULL AND user_id != 'anonymous'
+            GROUP BY user_id
+            ORDER BY cnt DESC
+            LIMIT 15
+        """)
+        top_creators = [
+            {
+                "user_id": r["user_id"],
+                "jobs_count": r["cnt"],
+                "last_active": r["last_active"]
+            }
+            for r in cursor.fetchall()
+        ]
+
+        # Currently active / queued jobs
+        cursor.execute("""
+            SELECT id, user_id, url, status, stage, progress, created_at
+            FROM jobs
+            WHERE status NOT IN ('done', 'failed')
+            ORDER BY created_at ASC
+        """)
+        active_jobs = [
+            {
+                "id": r["id"],
+                "user_id": r["user_id"],
+                "url": r["url"],
+                "status": r["status"],
+                "stage": r["stage"],
+                "progress": r["progress"],
+                "created_at": r["created_at"]
+            }
+            for r in cursor.fetchall()
+        ]
+
+        return {
+            "total_visitors": total_visitors,
+            "total_users": total_creators,
+            "total_jobs": total_jobs,
+            "total_clips": total_clips,
+            "status_counts": status_counts,
+            "active_jobs": active_jobs,
+            "top_creators": top_creators,
+            "recent_visitors": recent_visitors,
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        }
 
 # Ensure database tables and migrations run on import
 init_db()

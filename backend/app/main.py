@@ -36,7 +36,9 @@ from .db import (
     get_job,
     reset_interrupted_jobs,
     update_clip,
-    update_job
+    update_job,
+    record_visitor,
+    get_admin_stats
 )
 from .jobs import run_pipeline
 from .live_jobs import live_stream_manager
@@ -64,6 +66,23 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.middleware("http")
+async def track_visitors_middleware(request: Request, call_next):
+    cf_ip = request.headers.get("cf-connecting-ip")
+    x_forwarded = request.headers.get("x-forwarded-for")
+    client_ip = cf_ip or (x_forwarded.split(",")[0].strip() if x_forwarded else None) or (request.client.host if request.client else None)
+
+    if client_ip and client_ip not in ("127.0.0.1", "localhost", "::1"):
+        user_agent = request.headers.get("user-agent", "Web Browser")[:120]
+        country = request.headers.get("cf-ipcountry", "IN")
+        try:
+            record_visitor(client_ip, user_agent=user_agent, country=country)
+        except Exception:
+            pass
+
+    response = await call_next(request)
+    return response
 
 # Startup routine
 @app.on_event("startup")
@@ -123,6 +142,24 @@ def _run_job_worker(job_id: str, url: str, options: Dict[str, Any]):
             _active_job_ids.discard(job_id)
 
 # ----------------- API ROUTES ----------------- #
+
+ADMIN_SECRET_KEY = os.getenv("ADMIN_KEY", "ansh7").strip()
+
+class AdminAuthRequest(BaseModel):
+    key: str
+
+@app.post("/api/admin/auth")
+def admin_auth_route(req: AdminAuthRequest):
+    if req.key.strip() == ADMIN_SECRET_KEY:
+        return {"authenticated": True, "token": ADMIN_SECRET_KEY}
+    raise HTTPException(status_code=401, detail="Invalid admin key")
+
+@app.get("/api/admin/stats")
+def get_admin_live_stats_route(request: Request, key: Optional[str] = None):
+    req_key = request.headers.get("x-admin-key") or key
+    if req_key != ADMIN_SECRET_KEY:
+        raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
+    return get_admin_stats()
 
 @app.get("/api/health")
 def get_health():

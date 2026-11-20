@@ -6,6 +6,7 @@ import { ClipCard } from './components/ClipCard';
 import { LayoutEditorModal } from './components/LayoutEditorModal';
 import { SettingsModal } from './components/SettingsModal';
 import { LiveMonitor } from './components/LiveMonitor';
+import { AdminStatsModal } from './components/AdminStatsModal';
 import { Job, Clip, Template } from './types';
 
 export const App: React.FC = () => {
@@ -34,6 +35,56 @@ export const App: React.FC = () => {
   const [geminiKey, setGeminiKey] = useState(localStorage.getItem('gemini_key') || '');
   const [whisperModel, setWhisperModel] = useState(localStorage.getItem('whisper_model') || 'tiny');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Admin Live Counter (Visible ONLY for you)
+  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const hasAdminParam = urlParams.get('admin') === 'ansh7' || urlParams.get('key') === 'ansh7' || urlParams.get('admin') === 'true';
+    if (hasAdminParam) {
+      localStorage.setItem('gta_admin_token', 'ansh7');
+      return true;
+    }
+    return localStorage.getItem('gta_admin_token') === 'ansh7';
+  });
+  const [adminStats, setAdminStats] = useState<any>(null);
+  const [showAdminModal, setShowAdminModal] = useState(false);
+  const [isAdminLoading, setIsAdminLoading] = useState(false);
+
+  const fetchAdminStats = async () => {
+    if (!isAdmin) return;
+    setIsAdminLoading(true);
+    try {
+      const res = await fetch('/api/admin/stats', {
+        headers: { 'X-Admin-Key': 'ansh7' }
+      });
+      if (res.ok) {
+        setAdminStats(await res.json());
+      }
+    } catch (e) {
+      console.error('Failed to load admin telemetry:', e);
+    } finally {
+      setIsAdminLoading(false);
+    }
+  };
+
+  const handleUnlockAdmin = () => {
+    const pin = prompt('Enter Admin Secret PIN to unlock live telemetry:');
+    if (pin === 'ansh7') {
+      localStorage.setItem('gta_admin_token', 'ansh7');
+      setIsAdmin(true);
+      alert('👑 Admin Live Counter Unlocked!');
+    } else if (pin) {
+      alert('❌ Incorrect PIN.');
+    }
+  };
+
+  useEffect(() => {
+    if (isAdmin) {
+      fetchAdminStats();
+      const interval = setInterval(fetchAdminStats, 6000);
+      return () => clearInterval(interval);
+    }
+  }, [isAdmin]);
 
   // Load initial health & templates
   useEffect(() => {
@@ -191,7 +242,14 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-dark-950 flex flex-col font-sans">
-      <Header health={health} onOpenSettings={() => setShowSettingsModal(true)} />
+      <Header 
+        health={health} 
+        onOpenSettings={() => setShowSettingsModal(true)}
+        isAdmin={isAdmin}
+        adminStats={adminStats}
+        onOpenAdmin={() => setShowAdminModal(true)}
+        onUnlockAdmin={handleUnlockAdmin}
+      />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-10">
         {/* Mode Switcher Tabs */}
@@ -508,6 +566,16 @@ export const App: React.FC = () => {
             setWhisperModel(m);
             localStorage.setItem('whisper_model', m);
           }}
+        />
+      )}
+
+      {showAdminModal && adminStats && (
+        <AdminStatsModal
+          isOpen={showAdminModal}
+          onClose={() => setShowAdminModal(false)}
+          stats={adminStats}
+          onRefresh={fetchAdminStats}
+          isLoading={isAdminLoading}
         />
       )}
     </div>
