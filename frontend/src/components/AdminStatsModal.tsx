@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, Users, Globe, Film, Activity, RefreshCw, ShieldCheck, Clock, ExternalLink } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { X, Users, Globe, Film, Activity, RefreshCw, ShieldCheck, Clock, ExternalLink, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 interface AdminStatsModalProps {
   isOpen: boolean;
@@ -17,6 +17,49 @@ export const AdminStatsModal: React.FC<AdminStatsModalProps> = ({
   isLoading,
 }) => {
   const [tab, setTab] = useState<'overview' | 'creators' | 'visitors' | 'queue'>('overview');
+  const [cookiesStatus, setCookiesStatus] = useState<{ has_cookies: boolean; size?: number; updated_at?: string } | null>(null);
+  const [uploadingCookies, setUploadingCookies] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const fetchCookiesStatus = async () => {
+    try {
+      const res = await fetch('/api/admin/cookies', {
+        headers: { 'X-Admin-Key': 'ansh7' }
+      });
+      if (res.ok) setCookiesStatus(await res.json());
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      fetchCookiesStatus();
+    }
+  }, [isOpen]);
+
+  const handleUploadCookies = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingCookies(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/admin/cookies', {
+        method: 'POST',
+        headers: { 'X-Admin-Key': 'ansh7' },
+        body: fd
+      });
+      if (res.ok) {
+        alert('cookies.txt uploaded successfully! YouTube anti-bot checks are now bypassed.');
+        fetchCookiesStatus();
+      } else {
+        alert('Failed to upload cookies file. Please ensure it is a valid Netscape cookies.txt.');
+      }
+    } catch (err) {
+      alert('Upload error: ' + err);
+    } finally {
+      setUploadingCookies(false);
+    }
+  };
 
   if (!isOpen || !stats) return null;
 
@@ -194,6 +237,55 @@ export const AdminStatsModal: React.FC<AdminStatsModalProps> = ({
                     <p className="text-white font-medium">{totalUsers} out of {totalVisitors} visitors tried the app</p>
                     <p className="text-zinc-500 text-[11px]">High engagement rate from your WhatsApp link share!</p>
                   </div>
+                </div>
+              </div>
+
+              {/* YouTube Cookies Anti-Bot Protection */}
+              <div className="bg-zinc-950 p-4 rounded-xl border border-zinc-800 text-xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-2">
+                    <span className="text-base">🍪</span>
+                    <span className="font-semibold text-zinc-200">YouTube Anti-Bot Protection (cookies.txt)</span>
+                  </div>
+                  <span className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold ${
+                    cookiesStatus?.has_cookies
+                      ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                      : 'bg-rose-950 text-rose-400 border border-rose-800'
+                  }`}>
+                    {cookiesStatus?.has_cookies ? 'ACTIVE & PROTECTED' : 'MISSING (RATE-LIMITED)'}
+                  </span>
+                </div>
+
+                <p className="text-zinc-400 text-[11px] leading-relaxed">
+                  {cookiesStatus?.has_cookies
+                    ? `Active Netscape cookies file loaded (${(cookiesStatus.size! / 1024).toFixed(1)} KB). All community YouTube requests authenticate through this file, bypassing YouTube's bot rate checks.`
+                    : 'Over 115 requests in 2 hours caused YouTube to rate-limit this server IP with "Sign in to confirm you\'re not a bot". Uploading a cookies.txt file removes this lock permanently for all visitors.'}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    onChange={handleUploadCookies}
+                    accept=".txt"
+                    className="hidden"
+                  />
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploadingCookies}
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition flex items-center space-x-1.5 shadow-md shadow-emerald-950 disabled:opacity-50"
+                  >
+                    <span>{uploadingCookies ? 'Uploading...' : 'Upload cookies.txt'}</span>
+                  </button>
+                  <a
+                    href="https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs text-sky-400 hover:text-sky-300 underline flex items-center space-x-1"
+                  >
+                    <span>Get Free Chrome/Edge Extension</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
                 </div>
               </div>
             </div>

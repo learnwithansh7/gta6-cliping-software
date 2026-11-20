@@ -4,10 +4,11 @@ import re
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi import FastAPI, HTTPException, Request, Response, status, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -161,6 +162,43 @@ def get_admin_live_stats_route(request: Request, key: Optional[str] = None):
     if req_key != ADMIN_SECRET_KEY:
         raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
     return get_admin_stats()
+
+COOKIES_FILE = DATA_DIR / "cookies.txt"
+
+@app.get("/api/admin/cookies")
+def get_admin_cookies_status(request: Request, key: Optional[str] = None):
+    req_key = request.headers.get("x-admin-key") or key
+    if req_key != ADMIN_SECRET_KEY:
+        raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
+    if COOKIES_FILE.exists() and COOKIES_FILE.stat().st_size > 0:
+        return {
+            "has_cookies": True,
+            "size": COOKIES_FILE.stat().st_size,
+            "updated_at": datetime.fromtimestamp(COOKIES_FILE.stat().st_mtime, tz=timezone.utc).isoformat()
+        }
+    return {"has_cookies": False, "size": 0}
+
+@app.post("/api/admin/cookies")
+async def upload_admin_cookies(file: UploadFile = File(...), request: Request = None):
+    req_key = request.headers.get("x-admin-key")
+    if req_key != ADMIN_SECRET_KEY:
+        raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
+    content = await file.read()
+    if not content or len(content) < 10:
+        raise HTTPException(status_code=400, detail="Empty or invalid cookies file")
+    with open(COOKIES_FILE, "wb") as f:
+        f.write(content)
+    logger.info(f"Admin uploaded YouTube cookies file ({len(content)} bytes)")
+    return {"success": True, "size": len(content)}
+
+@app.delete("/api/admin/cookies")
+def delete_admin_cookies(request: Request):
+    req_key = request.headers.get("x-admin-key")
+    if req_key != ADMIN_SECRET_KEY:
+        raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
+    if COOKIES_FILE.exists():
+        COOKIES_FILE.unlink()
+    return {"success": True}
 
 @app.get("/api/health")
 def get_health():
