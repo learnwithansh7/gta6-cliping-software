@@ -109,6 +109,7 @@ class CreateJobRequest(BaseModel):
     from_middle: bool = Field(False)
     section: Optional[str] = Field(None, description="Optional stream slice e.g. 00:05:00-00:15:00")
     whisper_model: str = Field(WHISPER_MODEL)
+    quality: str = Field("hd", description="fast | hd | ultra")
 
 class RerenderClipRequest(BaseModel):
     start: Optional[float] = None
@@ -249,7 +250,8 @@ def create_new_job(req: CreateJobRequest, request: Request):
         "use_llm": req.use_llm,
         "from_middle": req.from_middle,
         "section": req.section,
-        "whisper_model": req.whisper_model
+        "whisper_model": req.whisper_model,
+        "quality": req.quality or "hd"
     }
 
     create_job(job_id=job_id, url=req.url, options=options, user_id=user_id)

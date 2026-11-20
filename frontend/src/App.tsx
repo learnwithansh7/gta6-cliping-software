@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Play, Sparkles, ChevronDown, ChevronUp, Layers, Sliders, Shield, History, ExternalLink, RefreshCw, Loader2 } from 'lucide-react';
+import { Play, Sparkles, ChevronDown, ChevronUp, Layers, Sliders, Shield, History, ExternalLink, RefreshCw, Loader2, Zap, Clock, Crown } from 'lucide-react';
 import { Header } from './components/Header';
 import { JobProgress } from './components/JobProgress';
 import { ClipCard } from './components/ClipCard';
@@ -16,6 +16,7 @@ export const App: React.FC = () => {
   const [maxLen, setMaxLen] = useState(35);
   const [fromMiddle, setFromMiddle] = useState(true);
   const [template, setTemplate] = useState('classic-white');
+  const [quality, setQuality] = useState<'fast' | 'hd' | 'ultra'>('hd');
   const [useLlm, setUseLlm] = useState(false);
   const [section, setSection] = useState('');
   const [showOptions, setShowOptions] = useState(false);
@@ -193,6 +194,7 @@ export const App: React.FC = () => {
           use_llm: useLlm,
           section: section.trim() ? section.trim() : null,
           whisper_model: 'tiny',
+          quality,
         }),
       });
 
@@ -325,6 +327,75 @@ export const App: React.FC = () => {
                   </>
                 )}
               </button>
+            </div>
+
+            {/* Quality Selector & Estimated Completion Time */}
+            <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-3 max-w-xl mx-auto shadow-xl">
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5">
+                <div className="flex items-center space-x-1.5 text-xs text-zinc-300 font-semibold">
+                  <Sparkles className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Reel Quality:</span>
+                </div>
+
+                <div className="flex items-center gap-1 p-1 bg-zinc-950 rounded-xl border border-zinc-800 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => setQuality('fast')}
+                    className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center justify-center space-x-1.5 ${
+                      quality === 'fast'
+                        ? 'bg-zinc-800 text-amber-400 border border-amber-500/40 shadow-sm'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>⚡ Fast (720p)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setQuality('hd')}
+                    className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center justify-center space-x-1.5 ${
+                      quality === 'hd'
+                        ? 'bg-rose-950/90 text-rose-300 border border-rose-500/60 shadow-sm shadow-rose-950/50'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-rose-400" />
+                    <span>🌟 HD 1080p (Recommended)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setQuality('ultra')}
+                    className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center justify-center space-x-1.5 ${
+                      quality === 'ultra'
+                        ? 'bg-indigo-950/90 text-indigo-300 border border-indigo-500/60 shadow-sm'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <Crown className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>💎 Ultra</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Dynamic On-Screen Time & Quality Notice */}
+              <div className="mt-2 pt-2 border-t border-zinc-800/80 flex items-center justify-between text-xs">
+                <div className="flex items-center space-x-2">
+                  <Clock className="w-3.5 h-3.5 text-zinc-400" />
+                  <span className="text-zinc-300">
+                    Estimated Time:{' '}
+                    <strong className="text-white font-mono">
+                      {quality === 'fast' ? '~20 – 30s' : quality === 'hd' ? '~40 – 60s' : '~70 – 90s'}
+                    </strong>
+                  </span>
+                </div>
+                <span className="text-zinc-500 text-[11px] hidden sm:inline">
+                  {quality === 'fast' && '⚡ 720p standard, fast preview'}
+                  {quality === 'hd' && '🌟 Razor-sharp 1080p facecam & gameplay (Ideal for Reels & Shorts)'}
+                  {quality === 'ultra' && '💎 1440p master source with Lanczos sharpness filter'}
+                </span>
+              </div>
             </div>
 
             {/* Quick Presets / Examples */}

@@ -11,7 +11,8 @@ def plain_cut_clip(
     end: float,
     output_path: Path,
     thumb_path: Optional[Path] = None,
-    progress_callback: Optional[Callable[[int, str], None]] = None
+    progress_callback: Optional[Callable[[int, str], None]] = None,
+    preset: str = "veryfast"
 ) -> Path:
     """Fast plain cut without split-screen layout."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -23,9 +24,9 @@ def plain_cut_clip(
         "-i", str(source_video),
         "-c:v", "libx264",
         "-preset", preset,
-        "-crf", "22",
+        "-crf", "20",
         "-c:a", "aac",
-        "-b:a", "128k",
+        "-b:a", "192k",
         "-movflags", "+faststart",
         str(output_path)
     ]
@@ -46,18 +47,35 @@ def render_vertical_clip(
     ass_path: Optional[Path] = None,
     add_progress_bar: bool = True,
     progress_callback: Optional[Callable[[int, str], None]] = None,
-    preset: str = "veryfast"
+    preset: str = "veryfast",
+    quality: str = "hd"
 ) -> Path:
     """
-    Renders 1080x1920 vertical short video:
-    - Top (40% height, 1080x768): Streamer Facecam
-    - Bottom (60% height, 1080x1152): Gameplay
+    Renders 1080x1920 vertical short video with crisp high quality:
+    - Top (40% height, 1080x768): Streamer Facecam (Lanczos scaling)
+    - Bottom (60% height, 1080x1152): Gameplay (Lanczos scaling)
     - Thin clean divider line
     - Optional animated progress bar at bottom
-    - Optional burned-in ASS subtitles (Phase 3)
+    - Optional burned-in ASS subtitles
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
     duration = max(0.5, round(end - start, 3))
+
+    if quality == "ultra":
+        crf = "18"
+        preset = "fast"
+        scale_flags = "flags=lanczos"
+        audio_bitrate = "256k"
+    elif quality == "fast":
+        crf = "24"
+        preset = "ultrafast"
+        scale_flags = "flags=bilinear"
+        audio_bitrate = "128k"
+    else:  # "hd" (Recommended 1080p)
+        crf = "20"
+        preset = "veryfast"
+        scale_flags = "flags=lanczos"
+        audio_bitrate = "192k"
 
     layout_type = layout.get("layout_type", "split_screen")
     split_ratio = float(layout.get("split_ratio", 0.40))
@@ -80,10 +98,10 @@ def render_vertical_clip(
         gw = int(gameplay.get("w", 1280)) if gameplay else 1280
         gh = int(gameplay.get("h", 720)) if gameplay else 720
 
-        # Facecam (top): crop -> scale to fill 1080x{top_h} -> center crop
-        top_filter = f"[0:v]crop={fw}:{fh}:{fx}:{fy},scale=1080:{top_h}:force_original_aspect_ratio=increase,crop=1080:{top_h}[top]"
-        # Gameplay (bottom): crop -> scale to fill 1080x{bottom_h} -> center crop
-        bottom_filter = f"[0:v]crop={gw}:{gh}:{gx}:{gy},scale=1080:{bottom_h}:force_original_aspect_ratio=increase,crop=1080:{bottom_h}[bottom]"
+        # Facecam (top): crop -> scale with Lanczos sharpness to fill 1080x{top_h} -> center crop
+        top_filter = f"[0:v]crop={fw}:{fh}:{fx}:{fy},scale=1080:{top_h}:force_original_aspect_ratio=increase:{scale_flags},crop=1080:{top_h}[top]"
+        # Gameplay (bottom): crop -> scale with Lanczos sharpness to fill 1080x{bottom_h} -> center crop
+        bottom_filter = f"[0:v]crop={gw}:{gh}:{gx}:{gy},scale=1080:{bottom_h}:force_original_aspect_ratio=increase:{scale_flags},crop=1080:{bottom_h}[bottom]"
         # Stack vertically
         stack_filter = "[top][bottom]vstack=inputs=2[v_base]"
 
@@ -102,20 +120,19 @@ def render_vertical_clip(
         fy = int(facecam.get("y", 0))
         fw = int(facecam.get("w", 640))
         fh = int(facecam.get("h", 720))
-        filter_chains.append(f"[0:v]crop={fw}:{fh}:{fx}:{fy},scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920[v_base]")
+        filter_chains.append(f"[0:v]crop={fw}:{fh}:{fx}:{fy},scale=1080:1920:force_original_aspect_ratio=increase:{scale_flags},crop=1080:1920[v_base]")
         cur_v = "[v_base]"
 
     else:
         # Gameplay only (blur background fit)
         bg_filter = "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=25:5[bg]"
-        fg_filter = "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg]"
+        fg_filter = f"[0:v]scale=1080:1920:force_original_aspect_ratio=decrease:{scale_flags}[fg]"
         overlay_filter = "[bg][fg]overlay=(W-w)/2:(H-h)/2[v_base]"
         filter_chains.extend([bg_filter, fg_filter, overlay_filter])
         cur_v = "[v_base]"
 
     # Subtitles burn-in if ASS path exists
     if ass_path and ass_path.exists():
-        # Escape path for ffmpeg on Windows
         clean_ass = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
         sub_filter = f"{cur_v}ass='{clean_ass}'[v_sub]"
         filter_chains.append(sub_filter)
@@ -139,9 +156,9 @@ def render_vertical_clip(
         "-map", "0:a?",
         "-c:v", "libx264",
         "-preset", preset,
-        "-crf", "22",
+        "-crf", crf,
         "-c:a", "aac",
-        "-b:a", "128k",
+        "-b:a", audio_bitrate,
         "-movflags", "+faststart",
         str(output_path)
     ]

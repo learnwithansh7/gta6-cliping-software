@@ -66,6 +66,7 @@ def run_pipeline(
         video_path, metadata = download_or_fetch(
             url_or_path,
             section=section,
+            quality=opts.get("quality", "hd"),
             progress_callback=lambda p, m: progress_callback(p, m, "Downloading")
         )
         update_job(job_id, metadata=metadata)
@@ -201,7 +202,8 @@ def run_pipeline(
                 layout=layout_info,
                 thumb_path=thumb_path,
                 ass_path=captions_info.get("ass"),
-                add_progress_bar=True
+                add_progress_bar=True,
+                quality=opts.get("quality", "hd")
             )
 
             clip_record = {

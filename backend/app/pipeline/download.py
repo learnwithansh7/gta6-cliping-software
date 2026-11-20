@@ -37,10 +37,12 @@ def parse_time_str(time_str: str) -> float:
 def download_or_fetch(
     url_or_path: str,
     section: Optional[str] = None,
+    quality: str = "hd",
     progress_callback: Optional[Callable[[int, str], None]] = None
 ) -> Tuple[Path, Dict[str, Any]]:
     """
     Download a video via yt-dlp or ingest a local file.
+    Supports quality tiers: 'fast' (720p), 'hd' (1080p), 'ultra' (1440p/4K).
     Supports section download (e.g., '00:05:00-00:15:00') for long streams/VODs.
     Returns:
         (video_file_path, metadata_dict)
@@ -96,8 +98,19 @@ def download_or_fetch(
             range_tuple = (s_from, s_to)
             sec_tag = f"_sec_{int(s_from)}_{int(s_to)}"
 
-    expected_video_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}.mp4"
-    cached_meta_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}_meta.json"
+    # Quality format selection
+    if quality == "ultra":
+        download_format = 'bestvideo[height<=1440][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1440]+bestaudio/best[height<=1440]/best'
+        q_tag = "_ultra"
+    elif quality == "fast":
+        download_format = 'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[height<=720]/best'
+        q_tag = "_fast"
+    else:  # "hd" (Default 1080p Recommended)
+        download_format = 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[height<=1080]/best'
+        q_tag = "_hd"
+
+    expected_video_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}{q_tag}.mp4"
+    cached_meta_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}{q_tag}_meta.json"
 
     # Check cache
     if expected_video_path.exists() and cached_meta_path.exists():
@@ -201,9 +214,9 @@ def download_or_fetch(
                 speed_str = f" ({speed / (1024*1024):.1f} MB/s)" if speed else ""
                 progress_callback(1 + pct, f"Downloading video: {pct*10}%{speed_str}")
 
-    outtmpl = str(DOWNLOADS_DIR / f"{url_hash}{sec_tag}.%(ext)s")
+    outtmpl = str(DOWNLOADS_DIR / f"{url_hash}{sec_tag}{q_tag}.%(ext)s")
     ydl_opts_download = {
-        'format': 'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[height<=720]/best',
+        'format': download_format,
         'merge_output_format': 'mp4',
         'outtmpl': outtmpl,
         'quiet': True,
