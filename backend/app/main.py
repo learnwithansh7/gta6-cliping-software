@@ -131,8 +131,16 @@ class StartLiveMonitorRequest(BaseModel):
 _vod_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="VODWorker")
 _active_job_ids = set()
 _active_job_ids_lock = threading.Lock()
+_job_futures: Dict[str, Any] = {}
 
 def _run_job_worker(job_id: str, url: str, options: Dict[str, Any]):
+    # Check if job was cancelled while waiting in queue
+    job = get_job(job_id)
+    if job and (job.get("status") == "failed" or job.get("stage") == "Cancelled"):
+        logger.info(f"Skipping cancelled job {job_id}")
+        _job_futures.pop(job_id, None)
+        return
+
     with _active_job_ids_lock:
         _active_job_ids.add(job_id)
     try:
@@ -142,6 +150,7 @@ def _run_job_worker(job_id: str, url: str, options: Dict[str, Any]):
     finally:
         with _active_job_ids_lock:
             _active_job_ids.discard(job_id)
+        _job_futures.pop(job_id, None)
 
 # ----------------- API ROUTES ----------------- #
 
@@ -293,9 +302,43 @@ def create_new_job(req: CreateJobRequest, request: Request):
     }
 
     create_job(job_id=job_id, url=req.url, options=options, user_id=user_id)
-    _vod_executor.submit(_run_job_worker, job_id, req.url, options)
+    fut = _vod_executor.submit(_run_job_worker, job_id, req.url, options)
+    _job_futures[job_id] = fut
 
     return {"job_id": job_id, "status": "queued"}
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job_route(job_id: str, request: Request):
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    user_id = request.headers.get("x-user-id")
+    admin_key = request.headers.get("x-admin-key")
+    if admin_key != ADMIN_SECRET_KEY and user_id and job.get("user_id") not in (user_id.strip(), "anonymous"):
+        raise HTTPException(status_code=403, detail="Private job: access restricted to owner.")
+
+    # Cancel future if still waiting in queue
+    fut = _job_futures.get(job_id)
+    if fut:
+        try:
+            fut.cancel()
+        except Exception:
+            pass
+
+    update_job(
+        job_id=job_id,
+        status="failed",
+        stage="Cancelled",
+        error="Cancelled by user",
+        log_msg="Job stopped and cancelled by user request."
+    )
+    with _active_job_ids_lock:
+        _active_job_ids.discard(job_id)
+    _job_futures.pop(job_id, None)
+
+    logger.info(f"Job {job_id} successfully cancelled by user/admin.")
+    return {"status": "cancelled", "job_id": job_id}
 
 @app.get("/api/jobs")
 def get_jobs_list(request: Request):

@@ -196,6 +196,31 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleCancelJob = async () => {
+    if (!activeJobId) return;
+    try {
+      const res = await fetch(`/api/jobs/${activeJobId}/cancel`, {
+        method: 'POST',
+        headers: {
+          'X-User-Id': getUserId(),
+          ...(isAdmin ? { 'X-Admin-Key': 'ansh7' } : {})
+        }
+      });
+      if (res.ok) {
+        if (currentJob) {
+          setCurrentJob({
+            ...currentJob,
+            status: 'failed',
+            stage: 'Cancelled',
+            error: 'Cancelled by user request.'
+          });
+        }
+      }
+    } catch (err) {
+      console.error('Failed to cancel job:', err);
+    }
+  };
+
   const handleStartJob = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!url.trim() || isSubmitting) return;
@@ -589,6 +614,7 @@ export const App: React.FC = () => {
                 setActiveJobId(null);
                 setUrl('');
               }}
+              onCancel={handleCancelJob}
             />
           </section>
         )}

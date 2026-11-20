@@ -1,11 +1,12 @@
 import React, { useEffect, useRef } from 'react';
-import { Loader2, CheckCircle2, AlertTriangle, Terminal, Video, Scissors, FileText, Sparkles } from 'lucide-react';
+import { Loader2, CheckCircle2, AlertTriangle, Terminal, Video, Scissors, FileText, Sparkles, XCircle } from 'lucide-react';
 import { Job } from '../types';
 
 interface JobProgressProps {
   job: Job;
   onOpenLayoutEditor?: () => void;
   onReset?: () => void;
+  onCancel?: () => void;
 }
 
 const STAGES = [
@@ -17,7 +18,7 @@ const STAGES = [
   { key: 'rendering', label: '1080x1920 Split-Screen Render', icon: Video, range: [85, 100] },
 ];
 
-export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEditor, onReset }) => {
+export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEditor, onReset, onCancel }) => {
   const logContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -28,6 +29,7 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
 
   const isFailed = job.status === 'failed';
   const isDone = job.status === 'done';
+  const isCancelled = job.stage === 'Cancelled' || job.error?.includes('Cancelled');
 
   return (
     <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 shadow-xl space-y-6">
@@ -43,7 +45,7 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
             </span>
           </div>
           <h2 className="text-xl font-bold text-white mt-1">
-            {job.metadata?.title || (isFailed ? 'Processing Interrupted' : 'Processing Video Content...')}
+            {job.metadata?.title || (isCancelled ? 'Job Cancelled' : isFailed ? 'Processing Interrupted' : 'Processing Video Content...')}
           </h2>
         </div>
 
@@ -57,8 +59,22 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
             </button>
           )}
 
+          {/* Stop / Cancel button for active or queued jobs */}
+          {!isDone && !isFailed && onCancel && (
+            <button
+              onClick={onCancel}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-950/70 hover:bg-rose-900 text-rose-300 hover:text-white border border-rose-800 transition flex items-center space-x-1.5 shadow-sm"
+              title="Stop and cancel this job"
+            >
+              <XCircle className="w-3.5 h-3.5 text-rose-400" />
+              <span>{job.status === 'queued' ? 'Cancel Queue' : 'Stop Job'}</span>
+            </button>
+          )}
+
           <div className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide uppercase flex items-center space-x-1.5 ${
-            isFailed
+            isCancelled
+              ? 'bg-zinc-800 text-zinc-300 border border-zinc-700'
+              : isFailed
               ? 'bg-rose-950 text-rose-400 border border-rose-800'
               : isDone
               ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
@@ -70,7 +86,9 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
             {isDone && <CheckCircle2 className="w-3.5 h-3.5" />}
             {isFailed && <AlertTriangle className="w-3.5 h-3.5" />}
             <span>
-              {isFailed
+              {isCancelled
+                ? 'CANCELLED'
+                : isFailed
                 ? 'FAILED'
                 : job.status === 'queued'
                 ? `In Queue (Position #${job.queue_position || 1})`
@@ -84,7 +102,12 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
       <div className="space-y-2">
         <div className="flex justify-between items-center text-xs">
           <span className="text-zinc-400 font-medium">
-            {isFailed ? (
+            {isCancelled ? (
+              <span className="flex items-center space-x-1.5 text-zinc-400 font-semibold">
+                <XCircle className="w-3.5 h-3.5 text-zinc-400" />
+                <span>Job Cancelled by User</span>
+              </span>
+            ) : isFailed ? (
               <span className="flex items-center space-x-1.5 text-rose-400 font-semibold">
                 <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
                 <span>Job Failed / Stopped</span>
@@ -107,40 +130,62 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
               'Overall Progress'
             )}
           </span>
-          <span className="font-mono font-bold text-rose-400 text-sm">
-            {isFailed
-              ? 'Failed'
-              : job.status === 'queued'
-              ? `Queue #${job.queue_position || 1}`
-              : job.progress === 0 && !isDone && !isFailed
-              ? 'Starting...'
-              : `${job.progress}%`}
-          </span>
+          <div className="flex items-center space-x-2">
+            {!isDone && !isFailed && onCancel && (
+              <button
+                onClick={onCancel}
+                className="text-[11px] text-rose-400 hover:text-rose-300 hover:underline font-mono"
+              >
+                [Stop / Cancel]
+              </button>
+            )}
+            <span className="font-mono font-bold text-rose-400 text-sm">
+              {isCancelled
+                ? 'Cancelled'
+                : isFailed
+                ? 'Failed'
+                : job.status === 'queued'
+                ? `Queue #${job.queue_position || 1}`
+                : job.progress === 0 && !isDone && !isFailed
+                ? 'Starting...'
+                : `${job.progress}%`}
+            </span>
+          </div>
         </div>
         <div className="h-3 w-full bg-zinc-950 rounded-full overflow-hidden p-0.5 border border-zinc-800">
           <div
             className={`h-full rounded-full transition-all duration-300 shadow-lg ${
-              isFailed
+              isCancelled
+                ? 'bg-zinc-700 w-full'
+                : isFailed
                 ? 'bg-rose-600 shadow-rose-900/50 w-full'
                 : (job.progress === 0 || job.status === 'queued') && !isDone
                 ? 'w-24 animate-pulse bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 shadow-rose-600/30'
                 : 'bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 shadow-rose-600/30'
             }`}
-            style={{ width: isFailed ? '100%' : job.progress > 0 ? `${job.progress}%` : undefined }}
+            style={{ width: isFailed || isCancelled ? '100%' : job.progress > 0 ? `${job.progress}%` : undefined }}
           />
         </div>
       </div>
 
-      {/* Error Callout when Job Failed */}
+      {/* Error Callout when Job Failed or Cancelled */}
       {isFailed && (
-        <div className="bg-rose-950/40 border border-rose-800/80 rounded-xl p-4 text-xs space-y-3">
+        <div className={`border rounded-xl p-4 text-xs space-y-3 ${
+          isCancelled ? 'bg-zinc-950/80 border-zinc-800 text-zinc-300' : 'bg-rose-950/40 border-rose-800/80 text-rose-300'
+        }`}>
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start space-x-2.5">
-              <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+              {isCancelled ? (
+                <XCircle className="w-5 h-5 text-zinc-400 shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+              )}
               <div>
-                <h4 className="font-bold text-rose-200 text-sm">Job Failed</h4>
-                <p className="text-rose-300 mt-1 leading-relaxed">
-                  {job.error || 'The job was stopped before finishing.'}
+                <h4 className="font-bold text-white text-sm">
+                  {isCancelled ? 'Job Stopped & Cancelled' : 'Job Failed'}
+                </h4>
+                <p className="mt-1 leading-relaxed text-zinc-300">
+                  {job.error || (isCancelled ? 'This job was cancelled by user request.' : 'The job was stopped before finishing.')}
                 </p>
               </div>
             </div>

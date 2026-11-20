@@ -59,7 +59,13 @@ def run_pipeline(
             log_msg=msg
         )
 
+    def check_cancelled():
+        j = get_job(job_id)
+        if j and (j.get("status") == "failed" or j.get("stage") == "Cancelled"):
+            raise RuntimeError("Job cancelled by user request.")
+
     try:
+        check_cancelled()
         # Stage 1: Download / Ingest (0-10%)
         update_job(job_id, status="downloading", stage="Downloading", progress=1, log_msg="Starting ingest...")
         section = opts.get("section")

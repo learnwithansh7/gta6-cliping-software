@@ -132,6 +132,8 @@ def download_or_fetch(
         'quiet': True,
         'no_warnings': True,
         'skip_download': True,
+        'socket_timeout': 15,
+        'retries': 2,
     }
     if cookie_file.exists():
         logger.info(f"Using cookies file: {cookie_file}")
@@ -227,6 +229,9 @@ def download_or_fetch(
         'outtmpl': outtmpl,
         'quiet': True,
         'no_warnings': True,
+        'socket_timeout': 20,
+        'retries': 2,
+        'fragment_retries': 2,
         'progress_hooks': [ydl_progress_hook],
         'concurrent_fragment_downloads': 5,
         'buffersize': 1024 * 1024,
@@ -243,7 +248,12 @@ def download_or_fetch(
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts_download) as ydl:
-            ydl.download([url])
+            with ThreadPoolExecutor(max_workers=1) as dl_pool:
+                fut = dl_pool.submit(ydl.download, [url])
+                fut.result(timeout=120)
+    except TimeoutError:
+        logger.error(f"Download timed out after 120s for {url}")
+        raise RuntimeError("Download timed out (exceeded 120s). Video source is slow or rate-limited; please try another video or live stream.")
     except Exception as e:
         raise RuntimeError(f"Download failed: {str(e)}")
 
