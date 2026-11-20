@@ -8,6 +8,15 @@ interface ChartPoint {
   is_spike: boolean;
 }
 
+interface ActiveJob {
+  job_id: string;
+  status: string;
+  progress_msg: string;
+  duration: number;
+  trigger_type: string;
+  started_at: number;
+}
+
 interface LiveClip {
   id: string;
   job_id: string;
@@ -29,6 +38,8 @@ export const LiveMonitor: React.FC = () => {
   const [clipDuration, setClipDuration] = useState<number>(18.0);
   const [isActive, setIsActive] = useState(false);
   const [isClipping, setIsClipping] = useState(false);
+  const [activeJobs, setActiveJobs] = useState<ActiveJob[]>([]);
+  const [justTriggered, setJustTriggered] = useState(false);
   const [currentMps, setCurrentMps] = useState(0);
   const [baselineMps, setBaselineMps] = useState(2.0);
   const [chartData, setChartData] = useState<ChartPoint[]>([]);
@@ -46,6 +57,7 @@ export const LiveMonitor: React.FC = () => {
         const data = await res.json();
         setIsActive(data.is_active || false);
         setIsClipping(data.is_clipping || false);
+        setActiveJobs(data.active_jobs || []);
         setCurrentMps(data.current_mps || 0);
         setBaselineMps(data.baseline_mps || 2.0);
         setChartData(data.chart_data || []);
@@ -107,7 +119,9 @@ export const LiveMonitor: React.FC = () => {
   const handleClipNow = async () => {
     if (!isActive) return;
     try {
-      setIsClipping(true);
+      setJustTriggered(true);
+      setTimeout(() => setJustTriggered(false), 1500);
+
       const res = await fetch(`/api/live/clip-now?duration=${clipDuration}`, { method: 'POST' });
       if (!res.ok) {
         const err = await res.json();
@@ -147,15 +161,27 @@ export const LiveMonitor: React.FC = () => {
             </div>
           </div>
 
-          {/* Manual Clip Button */}
+          {/* Non-Blocking Multi-Cutting Button */}
           {isActive && (
             <button
               onClick={handleClipNow}
-              disabled={isClipping}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-extrabold text-xs tracking-wide shadow-lg shadow-amber-950/40 flex items-center space-x-2 shrink-0 transition"
+              className={`px-4 py-2 rounded-xl text-black font-extrabold text-xs tracking-wide shadow-lg flex items-center space-x-2 shrink-0 transition-all ${
+                justTriggered
+                  ? 'bg-emerald-400 shadow-emerald-950/40 scale-105'
+                  : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 shadow-amber-950/40 active:scale-95'
+              }`}
             >
-              {isClipping ? <Loader2 className="w-4 h-4 animate-spin text-black" /> : <Zap className="w-4 h-4 fill-black" />}
-              <span>{isClipping ? 'Cutting Reel...' : '⚡ Clip That Now!'}</span>
+              {justTriggered ? (
+                <>
+                  <Sparkles className="w-4 h-4 text-black animate-bounce" />
+                  <span>⚡ Moment Queued!</span>
+                </>
+              ) : (
+                <>
+                  <Zap className="w-4 h-4 fill-black" />
+                  <span>⚡ Clip That Now! ({clipDuration}s)</span>
+                </>
+              )}
             </button>
           )}
         </div>
@@ -320,32 +346,20 @@ export const LiveMonitor: React.FC = () => {
 
       {/* Auto-Generated Live Reels Feed */}
       <div className="space-y-4">
-        {isClipping && (
-          <div className="p-4 bg-amber-950/40 border border-amber-600/60 rounded-2xl flex items-center justify-between text-xs text-amber-200 shadow-xl">
-            <div className="flex items-center space-x-3">
-              <Loader2 className="w-5 h-5 text-amber-400 animate-spin shrink-0" />
-              <div>
-                <span className="font-bold text-sm block text-amber-300">⚡ Live Reel In Progress (~30s)</span>
-                <span className="text-zinc-400 text-xs">Capturing live feed buffer, transcribing speech & rendering 1080x1920 split-screen...</span>
-              </div>
-            </div>
-          </div>
-        )}
-
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-2">
             <Sparkles className="w-5 h-5 text-amber-400" />
             <h3 className="text-lg font-bold text-white">Live Clips Captured ({liveClips.length})</h3>
           </div>
-          {isClipping && (
+          {activeJobs.length > 0 && (
             <div className="flex items-center space-x-2 px-3 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-bold animate-pulse">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>Cutting & Rendering Vertical Reel...</span>
+              <span>Cutting {activeJobs.length} Reel{activeJobs.length > 1 ? 's' : ''} in Background...</span>
             </div>
           )}
         </div>
 
-        {liveClips.length === 0 ? (
+        {liveClips.length === 0 && activeJobs.length === 0 ? (
           <div className="bg-zinc-900/30 border border-zinc-800/60 rounded-2xl p-8 text-center space-y-2">
             <p className="text-xs text-zinc-400">
               No live clips captured yet. When a chat spike occurs or when you click "⚡ Clip That Now", your reel will appear here automatically ready to download and post!
@@ -353,6 +367,55 @@ export const LiveMonitor: React.FC = () => {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {/* Active / Rotating In-Progress Cards */}
+            {activeJobs.map((job) => (
+              <div
+                key={job.job_id}
+                className="bg-zinc-900 border-2 border-amber-500/60 rounded-2xl overflow-hidden shadow-2xl flex flex-col relative"
+              >
+                <div className="p-3.5 flex items-center justify-between border-b border-zinc-800 text-xs bg-amber-500/10">
+                  <div className="flex items-center space-x-1.5">
+                    <span className="font-meme text-amber-300">LIVE REEL IN PROGRESS</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-amber-400 font-mono font-bold">
+                      {job.duration}s
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center space-x-1">
+                    <Loader2 className="w-2.5 h-2.5 animate-spin text-amber-300" />
+                    <span>{job.trigger_type === 'manual' ? 'MANUAL' : 'CHAT SPIKE'}</span>
+                  </span>
+                </div>
+
+                <div className="relative bg-zinc-950 flex flex-col items-center justify-center p-8 aspect-[9/16] max-h-[420px] w-full space-y-5">
+                  <div className="relative flex items-center justify-center">
+                    <div className="w-16 h-16 rounded-full border-4 border-amber-500/20 border-t-amber-400 animate-spin" />
+                    <Zap className="w-7 h-7 text-amber-400 absolute fill-amber-400 animate-pulse" />
+                  </div>
+
+                  <div className="text-center px-4 space-y-1.5">
+                    <span className="text-xs font-bold text-white block">
+                      Cutting Vertical Reel
+                    </span>
+                    <span className="text-[11px] text-amber-300 font-mono block">
+                      {job.progress_msg || 'Buffering live stream...'}
+                    </span>
+                    <span className="text-[10px] text-zinc-500 font-mono block pt-1">
+                      Multi-Cutting Engine • 1080x1920
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-3.5 flex items-center justify-between border-t border-zinc-800 text-[11px] text-zinc-400 bg-zinc-950/60">
+                  <span className="flex items-center space-x-1.5">
+                    <Loader2 className="w-3 h-3 animate-spin text-amber-400" />
+                    <span className="text-amber-300/90 font-mono">Rendering short...</span>
+                  </span>
+                  <span className="font-mono text-zinc-500 font-bold">{job.duration}s target</span>
+                </div>
+              </div>
+            ))}
+
+            {/* Completed Live Reels */}
             {liveClips.map((c) => (
               <div key={c.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-xl flex flex-col hover:border-zinc-700 transition">
                 <div className="p-3.5 flex items-center justify-between border-b border-zinc-800 text-xs">
