@@ -124,9 +124,9 @@ def detect_facecam_and_gameplay(
             gameplay_box = None
         else:
             layout_type = "split_screen"
-            # Expand face box to include hair, headphones, shoulders, mic
-            # Expand height by 2.2x to give nice breathing room
-            cam_h = int(stable_face["h"] * 2.3)
+            # Expand face box to include hair, headphones, shoulders, mic, and natural room context
+            # A 3.0x framing captures ~70% more real stream pixels, dramatically increasing visual sharpness
+            cam_h = int(stable_face["h"] * 3.0)
             cam_w = int(cam_h * top_aspect)
 
             # Center around face center

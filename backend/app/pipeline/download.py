@@ -98,15 +98,15 @@ def download_or_fetch(
             range_tuple = (s_from, s_to)
             sec_tag = f"_sec_{int(s_from)}_{int(s_to)}"
 
-    # Quality format selection
+    # Quality format selection: prioritize highest bitrate stream and merge cleanly into MP4
     if quality == "ultra":
-        download_format = 'bestvideo[height<=1440][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1440]+bestaudio/best[height<=1440]/best'
+        download_format = 'bestvideo[height>=1440]+bestaudio/bestvideo+bestaudio/best'
         q_tag = "_ultra"
     elif quality == "fast":
-        download_format = 'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[height<=720]/best'
+        download_format = 'bestvideo[height<=720]+bestaudio/best[height<=720]/best'
         q_tag = "_fast"
     else:  # "hd" (Default 1080p Recommended)
-        download_format = 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[height<=1080]/best'
+        download_format = 'bestvideo[height<=1080]+bestaudio/bestvideo+bestaudio/best'
         q_tag = "_hd"
 
     expected_video_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}{q_tag}.mp4"

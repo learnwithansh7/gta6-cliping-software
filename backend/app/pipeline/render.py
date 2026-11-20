@@ -62,20 +62,20 @@ def render_vertical_clip(
     duration = max(0.5, round(end - start, 3))
 
     if quality == "ultra":
+        crf = "16"
+        preset = "fast"
+        scale_flags = "flags=lanczos"
+        audio_bitrate = "320k"
+    elif quality == "fast":
+        crf = "21"
+        preset = "veryfast"
+        scale_flags = "flags=lanczos"
+        audio_bitrate = "192k"
+    else:  # "hd" (Recommended 1080p)
         crf = "18"
         preset = "fast"
         scale_flags = "flags=lanczos"
         audio_bitrate = "256k"
-    elif quality == "fast":
-        crf = "24"
-        preset = "ultrafast"
-        scale_flags = "flags=bilinear"
-        audio_bitrate = "128k"
-    else:  # "hd" (Recommended 1080p)
-        crf = "20"
-        preset = "veryfast"
-        scale_flags = "flags=lanczos"
-        audio_bitrate = "192k"
 
     layout_type = layout.get("layout_type", "split_screen")
     split_ratio = float(layout.get("split_ratio", 0.40))
@@ -98,10 +98,10 @@ def render_vertical_clip(
         gw = int(gameplay.get("w", 1280)) if gameplay else 1280
         gh = int(gameplay.get("h", 720)) if gameplay else 720
 
-        # Facecam (top): crop -> scale with Lanczos sharpness to fill 1080x{top_h} -> center crop
-        top_filter = f"[0:v]crop={fw}:{fh}:{fx}:{fy},scale=1080:{top_h}:force_original_aspect_ratio=increase:{scale_flags},crop=1080:{top_h}[top]"
-        # Gameplay (bottom): crop -> scale with Lanczos sharpness to fill 1080x{bottom_h} -> center crop
-        bottom_filter = f"[0:v]crop={gw}:{gh}:{gx}:{gy},scale=1080:{bottom_h}:force_original_aspect_ratio=increase:{scale_flags},crop=1080:{bottom_h}[bottom]"
+        # Facecam (top): crop -> scale with Lanczos sharpness -> smart unsharp mask to restore crisp eyes, hair, and face details
+        top_filter = f"[0:v]crop={fw}:{fh}:{fx}:{fy},scale=1080:{top_h}:force_original_aspect_ratio=increase:{scale_flags},crop=1080:{top_h},unsharp=lx=5:ly=5:la=1.2:cx=5:cy=5:ca=0.6[top]"
+        # Gameplay (bottom): crop -> scale with Lanczos sharpness -> color vibrance pop & edge sharpening
+        bottom_filter = f"[0:v]crop={gw}:{gh}:{gx}:{gy},scale=1080:{bottom_h}:force_original_aspect_ratio=increase:{scale_flags},crop=1080:{bottom_h},eq=contrast=1.06:brightness=0.01:saturation=1.12,unsharp=lx=3:ly=3:la=0.8:cx=3:cy=3:ca=0.3[bottom]"
         # Stack vertically
         stack_filter = "[top][bottom]vstack=inputs=2[v_base]"
 
@@ -120,7 +120,7 @@ def render_vertical_clip(
         fy = int(facecam.get("y", 0))
         fw = int(facecam.get("w", 640))
         fh = int(facecam.get("h", 720))
-        filter_chains.append(f"[0:v]crop={fw}:{fh}:{fx}:{fy},scale=1080:1920:force_original_aspect_ratio=increase:{scale_flags},crop=1080:1920[v_base]")
+        filter_chains.append(f"[0:v]crop={fw}:{fh}:{fx}:{fy},scale=1080:1920:force_original_aspect_ratio=increase:{scale_flags},crop=1080:1920,unsharp=lx=5:ly=5:la=1.2:cx=5:cy=5:ca=0.6[v_base]")
         cur_v = "[v_base]"
 
     else:
@@ -157,6 +157,9 @@ def render_vertical_clip(
         "-c:v", "libx264",
         "-preset", preset,
         "-crf", crf,
+        "-pix_fmt", "yuv420p",
+        "-profile:v", "high",
+        "-level", "4.2",
         "-c:a", "aac",
         "-b:a", audio_bitrate,
         "-movflags", "+faststart",
