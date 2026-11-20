@@ -1,0 +1,448 @@
+import logging
+import os
+import re
+import threading
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .config import (
+    DATA_DIR,
+    DEFAULT_CLIPS_COUNT,
+    DEFAULT_HYPE_WORDS,
+    DEFAULT_WEIGHTS,
+    MAX_CLIP_LEN,
+    MIN_CLIP_LEN,
+    OUTPUTS_DIR,
+    TEMPLATES_DIR,
+    WHISPER_MODEL,
+    WORK_DIR,
+    check_ffmpeg_installed
+)
+from .db import (
+    create_clip,
+    create_job,
+    list_jobs,
+    get_clip,
+    get_clips_for_job,
+    get_job,
+    reset_interrupted_jobs,
+    update_clip,
+    update_job
+)
+from .jobs import run_pipeline
+from .live_jobs import live_stream_manager
+from .pipeline.captions import generate_clip_captions, load_template
+from .pipeline.render import render_vertical_clip
+from .llm import is_gemini_available
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%H:%M:%S"
+)
+logger = logging.getLogger("gta_clipper.main")
+
+app = FastAPI(
+    title="GTA Clipper API",
+    description="Automated AI-powered video clipping pipeline for TikTok, Reels and Shorts.",
+    version="1.0.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Startup routine
+@app.on_event("startup")
+def on_startup():
+    ffmpeg_ok, ffmpeg_ver = check_ffmpeg_installed()
+    if not ffmpeg_ok:
+        logger.warning(
+            "FFmpeg is NOT installed or not on PATH! "
+            "Install on Windows: winget install Gyan.FFmpeg"
+        )
+    else:
+        logger.info(f"FFmpeg verified: {ffmpeg_ver}")
+    reset_interrupted_jobs()
+
+# Request schemas
+class CreateJobRequest(BaseModel):
+    url: str = Field(..., description="YouTube/Twitch URL or local mp4 path")
+    clips: int = Field(DEFAULT_CLIPS_COUNT, ge=1, le=20)
+    min_len: float = Field(MIN_CLIP_LEN, ge=5.0, le=90.0)
+    max_len: float = Field(MAX_CLIP_LEN, ge=10.0, le=120.0)
+    template: str = Field("classic-white")
+    use_llm: bool = Field(False)
+    from_middle: bool = Field(False)
+    section: Optional[str] = Field(None, description="Optional stream slice e.g. 00:05:00-00:15:00")
+    whisper_model: str = Field(WHISPER_MODEL)
+
+class RerenderClipRequest(BaseModel):
+    start: Optional[float] = None
+    end: Optional[float] = None
+    template: Optional[str] = None
+
+class UpdateLayoutRequest(BaseModel):
+    facecam_box: Optional[Dict[str, Any]] = None
+    gameplay_box: Optional[Dict[str, Any]] = None
+
+class StartLiveMonitorRequest(BaseModel):
+    url: str = Field(..., description="YouTube Live stream URL or video ID")
+    sensitivity: float = Field(2.5, ge=1.5, le=5.0)
+    min_gap: float = Field(60.0, ge=15.0, le=300.0)
+
+# Background job worker state
+_current_worker_lock = threading.Lock()
+_active_job_id: Optional[str] = None
+
+def _run_job_worker(job_id: str, url: str, options: Dict[str, Any]):
+    global _active_job_id
+    with _current_worker_lock:
+        _active_job_id = job_id
+        try:
+            run_pipeline(job_id=job_id, url_or_path=url, options=options)
+        except Exception as e:
+            logger.exception(f"Background worker error for job {job_id}: {e}")
+        finally:
+            _active_job_id = None
+
+# ----------------- API ROUTES ----------------- #
+
+@app.get("/api/health")
+def get_health():
+    ffmpeg_ok, ffmpeg_ver = check_ffmpeg_installed()
+    return {
+        "status": "healthy" if ffmpeg_ok else "degraded",
+        "ffmpeg": {
+            "installed": ffmpeg_ok,
+            "version": ffmpeg_ver
+        },
+        "gemini_api": {
+            "configured": is_gemini_available()
+        },
+        "active_job": _active_job_id
+    }
+
+@app.get("/api/templates")
+def list_templates():
+    templates = []
+    if TEMPLATES_DIR.exists():
+        for f in TEMPLATES_DIR.glob("*.json"):
+            try:
+                tmpl = load_template(f.stem)
+                templates.append({
+                    "id": f.stem,
+                    "name": tmpl.get("name", f.stem),
+                    "font_name": tmpl.get("font_name", "Impact"),
+                    "font_size": tmpl.get("font_size", 26),
+                    "primary_color": tmpl.get("primary_color", "#FFFFFF"),
+                    "highlight_color": tmpl.get("highlight_color", "#FFFF00"),
+                })
+            except Exception:
+                pass
+    return templates
+
+# ----------------- LIVE STREAM AUTO-CLIPPER ROUTES ----------------- #
+
+@app.post("/api/live/start")
+def start_live_monitor_route(req: StartLiveMonitorRequest):
+    try:
+        res = live_stream_manager.start(
+            url_or_id=req.url,
+            sensitivity=req.sensitivity,
+            min_gap=req.min_gap
+        )
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/api/live/stop")
+def stop_live_monitor_route():
+    return live_stream_manager.stop()
+
+@app.get("/api/live/status")
+def get_live_status_route():
+    return live_stream_manager.get_status()
+
+@app.post("/api/live/clip-now")
+def trigger_manual_live_clip_route():
+    try:
+        return live_stream_manager.trigger_manual_clip()
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+# ----------------- VOD & FILE JOBS ROUTES ----------------- #
+def create_new_job(req: CreateJobRequest):
+    global _active_job_id
+    if _active_job_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Another job ({_active_job_id}) is currently processing. PC is low-RAM safe; wait for current job to finish."
+        )
+
+    job_id = f"job_{uuid.uuid4().hex[:10]}"
+    options = {
+        "clips": req.clips,
+        "min_len": req.min_len,
+        "max_len": req.max_len,
+        "template": req.template,
+        "use_llm": req.use_llm,
+        "from_middle": req.from_middle,
+        "section": req.section,
+        "whisper_model": req.whisper_model
+    }
+
+    create_job(job_id=job_id, url=req.url, options=options)
+
+    t = threading.Thread(
+        target=_run_job_worker,
+        args=(job_id, req.url, options),
+        daemon=True,
+        name=f"Worker-{job_id}"
+    )
+    t.start()
+
+    return {"job_id": job_id, "status": "queued"}
+
+@app.get("/api/jobs")
+def get_jobs_list():
+    jobs = list_jobs(limit=30)
+    for j in jobs:
+        j["log_lines"] = j.get("log", [])
+    return jobs
+
+@app.get("/api/jobs/{job_id}")
+def get_job_status(job_id: str):
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    job["log_lines"] = job.get("log", [])
+    return job
+
+@app.get("/api/jobs/{job_id}/clips")
+def get_clips_for_job_route(job_id: str):
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    clips = get_clips_for_job(job_id)
+    # Add web-accessible file paths
+    results = []
+    for c in clips:
+        cid = c["id"]
+        c_dict = dict(c)
+        c_dict["video_url"] = f"/api/files/{job_id}/clip_{c['index_num']:02d}.mp4"
+        c_dict["thumb_url"] = f"/api/files/{job_id}/clip_{c['index_num']:02d}_thumb.jpg"
+        c_dict["srt_url"] = f"/api/files/{job_id}/clip_{c['index_num']:02d}.srt"
+        results.append(c_dict)
+
+    return {
+        "job": job,
+        "clips": results
+    }
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/rerender")
+def rerender_clip(job_id: str, clip_id: str, req: RerenderClipRequest):
+    clip = get_clip(clip_id)
+    if not clip or clip.get("job_id") != job_id:
+        raise HTTPException(status_code=404, detail="Clip not found")
+
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    # Locate source video
+    job_meta = job.get("metadata", {})
+    video_source_path = None
+    source_url = job.get("url")
+
+    # Search in downloads or work
+    from .pipeline.download import get_url_hash, DOWNLOADS_DIR
+    url_hash = get_url_hash(source_url)
+    for p in DOWNLOADS_DIR.glob(f"{url_hash}*.mp4"):
+        video_source_path = p
+        break
+
+    if not video_source_path or not video_source_path.exists():
+        # Fallback check
+        if Path(source_url).exists():
+            video_source_path = Path(source_url)
+        else:
+            raise HTTPException(status_code=400, detail="Original source video not found on disk.")
+
+    new_start = req.start if req.start is not None else clip["start"]
+    new_end = req.end if req.end is not None else clip["end"]
+    new_template = req.template or clip.get("template") or "classic-white"
+
+    if new_end <= new_start:
+        raise HTTPException(status_code=400, detail="End time must be greater than start time.")
+
+    # Transcript for subtitles
+    cached_transcript = video_source_path.parent / f"{video_source_path.stem}_transcript.json"
+    transcript_json_path = WORK_DIR / job_id / "transcript.json"
+    words = []
+    import json
+    if cached_transcript.exists():
+        with open(cached_transcript, "r", encoding="utf-8") as f:
+            t_data = json.load(f)
+            words = t_data.get("words", [])
+    elif transcript_json_path.exists():
+        with open(transcript_json_path, "r", encoding="utf-8") as f:
+            t_data = json.load(f)
+            words = t_data.get("words", [])
+
+    clip_out_path = Path(clip["video_path"])
+    thumb_path = clip_out_path.parent / f"{clip_out_path.stem}_thumb.jpg"
+    ass_path = clip_out_path.parent / f"{clip_out_path.stem}.ass"
+    srt_path = clip_out_path.parent / f"{clip_out_path.stem}.srt"
+
+    # Regenerate subtitles for new range and template
+    _, _, action_caps = generate_clip_captions(
+        words=words,
+        clip_start=new_start,
+        clip_end=new_end,
+        output_ass_path=ass_path,
+        output_srt_path=srt_path,
+        template_name=new_template
+    )
+
+    layout_info = job_meta.get("layout", {
+        "layout_type": "split_screen",
+        "has_facecam": True,
+        "facecam_box": None,
+        "split_ratio": 0.40
+    })
+
+    # Render
+    render_vertical_clip(
+        source_video=video_source_path,
+        start=new_start,
+        end=new_end,
+        output_path=clip_out_path,
+        layout=layout_info,
+        thumb_path=thumb_path,
+        ass_path=ass_path,
+        add_progress_bar=True
+    )
+
+    new_duration = round(new_end - new_start, 3)
+    update_clip(clip_id, {
+        "start": new_start,
+        "end": new_end,
+        "duration": new_duration,
+        "template": new_template,
+        "action_captions": action_caps
+    })
+
+    return get_clip(clip_id)
+
+@app.put("/api/jobs/{job_id}/layout")
+def update_job_layout(job_id: str, req: UpdateLayoutRequest):
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    meta = job.get("metadata", {})
+    layout = meta.get("layout", {})
+    if req.facecam_box:
+        layout["facecam_box"] = req.facecam_box
+        layout["has_facecam"] = True
+    if req.gameplay_box:
+        layout["gameplay_box"] = req.gameplay_box
+
+    meta["layout"] = layout
+    update_job(job_id, metadata=meta, log_msg="Manual layout boxes updated by user.")
+    return {"status": "success", "layout": layout}
+
+# ----------------- HTTP 206 Partial Content (Streaming) ----------------- #
+
+def _send_bytes_range_requests(
+    file_path: Path,
+    range_header: Optional[str]
+) -> Response:
+    """Streams video file with support for HTTP 206 range requests (scrubbing/seeking)."""
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="File not found")
+
+    file_size = file_path.stat().st_size
+    content_type = "video/mp4"
+    if file_path.suffix.lower() == ".jpg" or file_path.suffix.lower() == ".jpeg":
+        content_type = "image/jpeg"
+    elif file_path.suffix.lower() == ".srt":
+        content_type = "text/plain; charset=utf-8"
+    elif file_path.suffix.lower() == ".ass":
+        content_type = "text/plain; charset=utf-8"
+
+    if not range_header or content_type != "video/mp4":
+        return FileResponse(file_path, media_type=content_type)
+
+    range_match = re.search(r"bytes=(\d+)-(\d*)", range_header)
+    if not range_match:
+        return FileResponse(file_path, media_type=content_type)
+
+    start_byte = int(range_match.group(1))
+    end_byte_str = range_match.group(2)
+    end_byte = int(end_byte_str) if end_byte_str else file_size - 1
+
+    if start_byte >= file_size or end_byte >= file_size or start_byte > end_byte:
+        return Response(
+            status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
+            headers={"Content-Range": f"bytes */{file_size}"}
+        )
+
+    chunk_length = (end_byte - start_byte) + 1
+
+    def iterfile():
+        with open(file_path, "rb") as f:
+            f.seek(start_byte)
+            bytes_left = chunk_length
+            chunk_size = 1024 * 1024 # 1MB chunks
+            while bytes_left > 0:
+                to_read = min(chunk_size, bytes_left)
+                data = f.read(to_read)
+                if not data:
+                    break
+                bytes_left -= len(data)
+                yield data
+
+    headers = {
+        "Content-Range": f"bytes {start_byte}-{end_byte}/{file_size}",
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(chunk_length),
+        "Content-Type": content_type,
+    }
+    return StreamingResponse(
+        iterfile(),
+        status_code=status.HTTP_206_PARTIAL_CONTENT,
+        headers=headers
+    )
+
+@app.get("/api/files/{job_id}/{filename}")
+def stream_file(job_id: str, filename: str, request: Request):
+    # Check outputs directory first
+    file_path = OUTPUTS_DIR / job_id / filename
+    if not file_path.exists():
+        # Check work directory (e.g. layout preview image)
+        file_path = WORK_DIR / job_id / filename
+    
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="File not found")
+
+    range_header = request.headers.get("Range")
+    return _send_bytes_range_requests(file_path, range_header)
+
+# Serve frontend static build if present
+frontend_dist = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+if frontend_dist.exists() and (frontend_dist / "index.html").exists():
+    app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")

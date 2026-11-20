@@ -1,0 +1,23 @@
+{
+  "name": "yellow-pop",
+  "display_name": "Yellow Pop",
+  "font_name": "Arial Black",
+  "font_size": 25,
+  "primary_color": "&H0000FFFF",
+  "highlight_color": "&H000080FF",
+  "outline_color": "&H00000000",
+  "outline_width": 4.5,
+  "shadow_depth": 2.5,
+  "subtitle_y_offset": 820,
+  "action_caption": {
+    "font_name": "Arial Black",
+    "font_size": 36,
+    "color": "&H00FFFFFF",
+    "outline_color": "&H00000000",
+    "outline_width": 5.0,
+    "y_offset": 740,
+    "duration": 2.2
+  },
+  "split_ratio": 0.40,
+  "progress_bar": true
+}
