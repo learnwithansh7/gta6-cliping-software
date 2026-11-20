@@ -41,7 +41,7 @@ echo.
 :: Open default browser after a 2-second delay in background
 start "" /b cmd /c "timeout /t 2 /nobreak >nul & start http://localhost:8000"
 
-:: Start Uvicorn Server serving both FastAPI backend and React frontend
-"%~dp0backend\venv\Scripts\python.exe" -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload-dir "%~dp0backend\app"
+:: Start Uvicorn Server serving both FastAPI backend and React frontend (0.0.0.0 allows tunnels & all hosts)
+"%~dp0backend\venv\Scripts\python.exe" -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload-dir "%~dp0backend\app"
 
 pause

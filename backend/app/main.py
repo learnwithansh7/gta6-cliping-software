@@ -185,6 +185,7 @@ def trigger_manual_live_clip_route(duration: Optional[float] = None):
         raise HTTPException(status_code=400, detail=str(e))
 
 # ----------------- VOD & FILE JOBS ROUTES ----------------- #
+@app.post("/api/jobs")
 def create_new_job(req: CreateJobRequest):
     global _active_job_id
     if _active_job_id is not None:
