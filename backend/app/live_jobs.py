@@ -29,18 +29,21 @@ class LiveStreamManager:
         self.is_clipping = False
         self.last_clip_time: float = 0.0
         self.cached_layout: Optional[Dict[str, Any]] = None
+        self.clip_duration: float = 18.0
 
     def start(
         self,
         url_or_id: str,
         sensitivity: float = 2.5,
-        min_gap: float = 15.0
+        min_gap: float = 15.0,
+        clip_duration: float = 18.0
     ) -> Dict[str, Any]:
         self.stop() # Stop any previous monitor
 
         video_id = extract_video_id(url_or_id)
-        logger.info(f"Starting live monitoring for video: {video_id}")
+        logger.info(f"Starting live monitoring for video: {video_id} (duration={clip_duration}s)")
         self.cached_layout = None
+        self.clip_duration = max(10.0, min(120.0, float(clip_duration)))
         self.stream_info = get_live_metadata(url_or_id)
         self.stream_info["video_id"] = video_id
         self.stream_info["url"] = url_or_id
@@ -65,6 +68,7 @@ class LiveStreamManager:
         status_data = {
             "is_active": self.active_monitor.is_alive() if self.active_monitor else False,
             "is_clipping": self.is_clipping,
+            "clip_duration": self.clip_duration,
             "stream_info": self.stream_info,
             "clips": list(reversed(self.live_clips)) # newest first
         }
@@ -72,10 +76,13 @@ class LiveStreamManager:
             status_data.update(self.active_monitor.get_status())
         return status_data
 
-    def trigger_manual_clip(self) -> Dict[str, Any]:
+    def trigger_manual_clip(self, duration: Optional[float] = None) -> Dict[str, Any]:
         """Manually trigger immediate clip from the live stream buffer."""
         if not self.active_monitor or not self.active_monitor.is_alive():
             raise RuntimeError("No active live stream is currently being monitored.")
+
+        target_dur = float(duration) if duration else self.clip_duration
+        target_dur = max(10.0, min(120.0, target_dur))
 
         spike_info = {
             "video_id": self.stream_info.get("video_id"),
@@ -86,15 +93,15 @@ class LiveStreamManager:
             "hype_ratio": 1.0,
             "recent_samples": ["MANUAL CLIP TRIGGERED"]
         }
-        t = threading.Thread(target=self._process_live_clip, args=(spike_info, "manual"), daemon=True)
+        t = threading.Thread(target=self._process_live_clip, args=(spike_info, "manual", target_dur), daemon=True)
         t.start()
-        return {"status": "clipping_started", "type": "manual"}
+        return {"status": "clipping_started", "type": "manual", "duration": target_dur}
 
     def _on_spike_triggered(self, spike_info: Dict[str, Any]) -> None:
         """Called automatically when chat velocity spikes."""
-        self._process_live_clip(spike_info, trigger_type="auto_spike")
+        self._process_live_clip(spike_info, trigger_type="auto_spike", duration=self.clip_duration)
 
-    def _process_live_clip(self, spike_info: Dict[str, Any], trigger_type: str = "auto_spike") -> None:
+    def _process_live_clip(self, spike_info: Dict[str, Any], trigger_type: str = "auto_spike", duration: float = 18.0) -> None:
         """Captures rolling segment, transcribes, layouts, and renders 1080x1920 short."""
         with self._clip_lock:
             self.is_clipping = True
@@ -107,15 +114,15 @@ class LiveStreamManager:
             work_dir.mkdir(parents=True, exist_ok=True)
             output_dir.mkdir(parents=True, exist_ok=True)
 
-            logger.info(f"Processing live clip {live_job_id} ({trigger_type})...")
+            logger.info(f"Processing live clip {live_job_id} ({trigger_type}, duration={duration}s)...")
 
             try:
-                # 1. Capture rolling live video segment (fast 18s window)
+                # 1. Capture rolling live video segment (custom duration)
                 raw_segment_path = work_dir / "raw_segment.mp4"
                 capture_live_segment(
                     url_or_video_id=self.stream_info.get("url") or video_id,
                     output_path=raw_segment_path,
-                    duration=18.0
+                    duration=duration
                 )
 
                 # 2. Extract Audio
@@ -129,7 +136,7 @@ class LiveStreamManager:
                     output_json_path=transcript_path,
                     model_name="tiny"
                 )
-                duration = transcript.get("duration", 18.0)
+                duration = transcript.get("duration", duration)
 
                 # 4. Detect Layout or reuse cached facecam layout (instant 0.0s)
                 if self.cached_layout:

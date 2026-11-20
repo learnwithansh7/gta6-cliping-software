@@ -26,6 +26,7 @@ export const LiveMonitor: React.FC = () => {
   const [liveUrl, setLiveUrl] = useState('');
   const [sensitivity, setSensitivity] = useState(2.5);
   const [minGap, setMinGap] = useState(15.0);
+  const [clipDuration, setClipDuration] = useState<number>(18.0);
   const [isActive, setIsActive] = useState(false);
   const [isClipping, setIsClipping] = useState(false);
   const [currentMps, setCurrentMps] = useState(0);
@@ -78,7 +79,8 @@ export const LiveMonitor: React.FC = () => {
         body: JSON.stringify({
           url: liveUrl.trim(),
           sensitivity: Number(sensitivity),
-          min_gap: Number(minGap)
+          min_gap: Number(minGap),
+          clip_duration: Number(clipDuration)
         })
       });
       if (!res.ok) {
@@ -106,7 +108,7 @@ export const LiveMonitor: React.FC = () => {
     if (!isActive) return;
     try {
       setIsClipping(true);
-      const res = await fetch('/api/live/clip-now', { method: 'POST' });
+      const res = await fetch(`/api/live/clip-now?duration=${clipDuration}`, { method: 'POST' });
       if (!res.ok) {
         const err = await res.json();
         alert(err.detail || 'Failed to trigger clip');
@@ -214,9 +216,24 @@ export const LiveMonitor: React.FC = () => {
                 disabled={isActive}
                 className="bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-white text-[11px]"
               >
-                <option value={15.0}>⚡ 15s (Ultra-Fast: Catch Every Spike)</option>
+                <option value={15.0}>⚡ 15s (Catch Every Spike)</option>
                 <option value={30.0}>30s (Balanced)</option>
                 <option value={60.0}>60s (Standard)</option>
+              </select>
+            </div>
+
+            <div className="flex items-center space-x-2">
+              <span className="text-[11px] text-zinc-500">Reel Length:</span>
+              <select
+                value={clipDuration}
+                onChange={(e) => setClipDuration(parseFloat(e.target.value))}
+                className="bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-white text-[11px]"
+              >
+                <option value={15.0}>⚡ 15s (Ultra-Fast Punchy)</option>
+                <option value={18.0}>🔥 18s (Viral Sweet Spot - Recommended)</option>
+                <option value={30.0}>🎬 30s (Story & Reaction)</option>
+                <option value={45.0}>⏳ 45s (Extended Moment)</option>
+                <option value={60.0}>⏱️ 60s (Full 1-Min Short)</option>
               </select>
             </div>
 

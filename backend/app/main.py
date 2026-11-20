@@ -100,7 +100,8 @@ class UpdateLayoutRequest(BaseModel):
 class StartLiveMonitorRequest(BaseModel):
     url: str = Field(..., description="YouTube Live stream URL or video ID")
     sensitivity: float = Field(2.5, ge=1.5, le=5.0)
-    min_gap: float = Field(60.0, ge=15.0, le=300.0)
+    min_gap: float = Field(15.0, ge=10.0, le=300.0)
+    clip_duration: float = Field(18.0, ge=10.0, le=120.0)
 
 # Background job worker state
 _current_worker_lock = threading.Lock()
@@ -161,7 +162,8 @@ def start_live_monitor_route(req: StartLiveMonitorRequest):
         res = live_stream_manager.start(
             url_or_id=req.url,
             sensitivity=req.sensitivity,
-            min_gap=req.min_gap
+            min_gap=req.min_gap,
+            clip_duration=req.clip_duration
         )
         return res
     except Exception as e:
@@ -176,9 +178,9 @@ def get_live_status_route():
     return live_stream_manager.get_status()
 
 @app.post("/api/live/clip-now")
-def trigger_manual_live_clip_route():
+def trigger_manual_live_clip_route(duration: Optional[float] = None):
     try:
-        return live_stream_manager.trigger_manual_clip()
+        return live_stream_manager.trigger_manual_clip(duration=duration)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
