@@ -144,11 +144,36 @@ def download_or_fetch(
     uploader = info.get("uploader", "Unknown")
     heatmap = info.get("heatmap", []) or []
 
-    # If stream > 15 minutes (900s) and no section requested, slice to first 10 mins for high-speed download
-    if raw_duration > 900 and not range_tuple:
-        logger.warning(f"Video duration is {raw_duration}s ({raw_duration/60:.1f} mins). Fast-slicing download to first 10 minutes.")
-        range_tuple = (0.0, 600.0)
-        sec_tag = "_sec_0_600"
+    # Handle active live stream URLs directly
+    if info.get("is_live") or "/live/" in url:
+        logger.info(f"Detected active live stream in VOD clipper: {url}. Capturing 60s rolling segment...")
+        from .live_stream import capture_live_segment
+        live_video_path = DOWNLOADS_DIR / f"{url_hash}_live.mp4"
+        live_meta_path = DOWNLOADS_DIR / f"{url_hash}_live_meta.json"
+        if progress_callback:
+            progress_callback(2, f"Capturing 60s live stream buffer: {title}")
+        capture_live_segment(url, live_video_path, duration=60.0)
+        metadata = {
+            "id": url_hash,
+            "title": title + " (Live Stream)",
+            "duration": 60.0,
+            "raw_duration": 60.0,
+            "uploader": uploader,
+            "heatmap": [],
+            "url": url,
+            "section": "0-60"
+        }
+        with open(live_meta_path, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, indent=2)
+        if progress_callback:
+            progress_callback(10, f"Live video buffer ready: {title}")
+        return live_video_path, metadata
+
+    # If video > 2 minutes (120s) and no section requested, slice to 90s for ultra-fast clipping
+    if raw_duration > 120 and not range_tuple:
+        logger.warning(f"Video duration is {raw_duration}s ({raw_duration/60:.1f} mins). Fast-slicing to 90s for ultra-fast clipping.")
+        range_tuple = (0.0, 90.0)
+        sec_tag = "_sec_0_90"
         expected_video_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}.mp4"
         cached_meta_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}_meta.json"
 

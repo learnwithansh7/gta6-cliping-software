@@ -33,7 +33,7 @@ PORT = int(os.getenv("PORT", "8000"))
 
 # AI & Model Config
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base").strip()
+WHISPER_MODEL = os.getenv("WHISPER_MODEL", "tiny").strip()
 WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8").strip()
 WHISPER_DEVICE = "cpu"
 

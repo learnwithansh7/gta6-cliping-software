@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Play, Sparkles, ChevronDown, ChevronUp, Layers, Sliders, Shield, History, ExternalLink, RefreshCw } from 'lucide-react';
+import { Play, Sparkles, ChevronDown, ChevronUp, Layers, Sliders, Shield, History, ExternalLink, RefreshCw, Loader2 } from 'lucide-react';
 import { Header } from './components/Header';
 import { JobProgress } from './components/JobProgress';
 import { ClipCard } from './components/ClipCard';
@@ -32,7 +32,8 @@ export const App: React.FC = () => {
   const [showLayoutModal, setShowLayoutModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [geminiKey, setGeminiKey] = useState(localStorage.getItem('gemini_key') || '');
-  const [whisperModel, setWhisperModel] = useState(localStorage.getItem('whisper_model') || 'base');
+  const [whisperModel, setWhisperModel] = useState(localStorage.getItem('whisper_model') || 'tiny');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Load initial health & templates
   useEffect(() => {
@@ -124,8 +125,9 @@ export const App: React.FC = () => {
 
   const handleStartJob = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!url.trim()) return;
+    if (!url.trim() || isSubmitting) return;
 
+    setIsSubmitting(true);
     try {
       const res = await fetch('/api/jobs', {
         method: 'POST',
@@ -139,7 +141,7 @@ export const App: React.FC = () => {
           template,
           use_llm: useLlm,
           section: section.trim() ? section.trim() : null,
-          whisper_model: whisperModel,
+          whisper_model: 'tiny',
         }),
       });
 
@@ -155,6 +157,8 @@ export const App: React.FC = () => {
       fetchPastJobs();
     } catch (err) {
       alert(`Submission error: ${err}`);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -248,10 +252,20 @@ export const App: React.FC = () => {
               />
               <button
                 type="submit"
-                className="w-full sm:w-auto px-7 py-3 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white font-bold text-sm tracking-wide shadow-lg shadow-rose-950/50 flex items-center justify-center space-x-2 shrink-0 transition"
+                disabled={isSubmitting}
+                className="w-full sm:w-auto px-7 py-3 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 disabled:opacity-50 text-white font-bold text-sm tracking-wide shadow-lg shadow-rose-950/50 flex items-center justify-center space-x-2 shrink-0 transition"
               >
-                <Play className="w-4 h-4 fill-white" />
-                <span>Create Clips</span>
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Starting Clip...</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-4 h-4 fill-white" />
+                    <span>Create Clips</span>
+                  </>
+                )}
               </button>
             </div>
 

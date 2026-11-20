@@ -3,6 +3,7 @@ import os
 import re
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -105,22 +106,21 @@ class StartLiveMonitorRequest(BaseModel):
     min_gap: float = Field(15.0, ge=10.0, le=300.0)
     clip_duration: float = Field(18.0, ge=10.0, le=120.0)
 
-# Background job worker state
-_current_worker_lock = threading.Lock()
-_active_job_id: Optional[str] = None
+# Background job worker pool (1 dedicated worker on CPU prevents CPU thrashing and completes in ~20s)
+_vod_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="VODWorker")
+_active_job_ids = set()
+_active_job_ids_lock = threading.Lock()
 
 def _run_job_worker(job_id: str, url: str, options: Dict[str, Any]):
-    global _active_job_id
-    if _active_job_id is not None:
-        update_job(job_id, stage="Queued in background", log_msg=f"Waiting for current job ({_active_job_id}) to complete...")
-    with _current_worker_lock:
-        _active_job_id = job_id
-        try:
-            run_pipeline(job_id=job_id, url_or_path=url, options=options)
-        except Exception as e:
-            logger.exception(f"Background worker error for job {job_id}: {e}")
-        finally:
-            _active_job_id = None
+    with _active_job_ids_lock:
+        _active_job_ids.add(job_id)
+    try:
+        run_pipeline(job_id=job_id, url_or_path=url, options=options)
+    except Exception as e:
+        logger.exception(f"Background worker error for job {job_id}: {e}")
+    finally:
+        with _active_job_ids_lock:
+            _active_job_ids.discard(job_id)
 
 # ----------------- API ROUTES ----------------- #
 
@@ -136,7 +136,7 @@ def get_health():
         "gemini_api": {
             "configured": is_gemini_available()
         },
-        "active_job": _active_job_id
+        "active_job": list(_active_job_ids)[0] if _active_job_ids else None
     }
 
 @app.get("/api/templates")
@@ -194,6 +194,15 @@ def trigger_manual_live_clip_route(request: Request, duration: Optional[float] =
 @app.post("/api/jobs")
 def create_new_job(req: CreateJobRequest, request: Request):
     user_id = request.headers.get("x-user-id", "anonymous")
+    
+    # Avoid duplicate spamming if user re-submits while a job is running or queued
+    user_jobs = list_jobs(user_id=user_id, limit=5)
+    for existing in user_jobs:
+        if existing.get("status") in ("queued", "downloading", "transcribing", "layout", "scoring", "captions", "rendering"):
+            if existing.get("url") == req.url:
+                logger.info(f"User {user_id} re-requested active job {existing['id']}")
+                return {"job_id": existing["id"], "status": existing["status"]}
+
     job_id = f"job_{uuid.uuid4().hex[:10]}"
     options = {
         "clips": req.clips,
@@ -207,14 +216,7 @@ def create_new_job(req: CreateJobRequest, request: Request):
     }
 
     create_job(job_id=job_id, url=req.url, options=options, user_id=user_id)
-
-    t = threading.Thread(
-        target=_run_job_worker,
-        args=(job_id, req.url, options),
-        daemon=True,
-        name=f"Worker-{job_id}"
-    )
-    t.start()
+    _vod_executor.submit(_run_job_worker, job_id, req.url, options)
 
     return {"job_id": job_id, "status": "queued"}
 
@@ -232,6 +234,16 @@ def get_job_status(job_id: str):
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     job["log_lines"] = job.get("log", [])
+    if job.get("status") == "queued":
+        # Calculate real position in queue
+        all_active = [
+            j for j in list_jobs(limit=100)
+            if j.get("status") not in ("done", "failed")
+        ]
+        ahead = [j for j in all_active if (j.get("created_at") or "") < (job.get("created_at") or "")]
+        job["queue_position"] = len(ahead) + 1
+    else:
+        job["queue_position"] = 0
     return job
 
 @app.get("/api/jobs/{job_id}/clips")

@@ -61,12 +61,18 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
               ? 'bg-rose-950 text-rose-400 border border-rose-800'
               : isDone
               ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+              : job.status === 'queued'
+              ? 'bg-amber-950 text-amber-400 border border-amber-800'
               : 'bg-indigo-950 text-indigo-400 border border-indigo-800'
           }`}>
             {!isDone && !isFailed && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             {isDone && <CheckCircle2 className="w-3.5 h-3.5" />}
             {isFailed && <AlertTriangle className="w-3.5 h-3.5" />}
-            <span>{job.stage || job.status}</span>
+            <span>
+              {job.status === 'queued'
+                ? `In Queue (Position #${job.queue_position || 1})`
+                : job.stage || job.status}
+            </span>
           </div>
         </div>
       </div>
@@ -74,13 +80,39 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
       {/* Main Progress Bar */}
       <div className="space-y-2">
         <div className="flex justify-between items-center text-xs">
-          <span className="text-zinc-400 font-medium">Overall Progress</span>
-          <span className="font-mono font-bold text-rose-400 text-sm">{job.progress}%</span>
+          <span className="text-zinc-400 font-medium">
+            {job.status === 'queued' ? (
+              <span className="flex items-center space-x-1.5 text-amber-400 font-semibold animate-pulse">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                <span>
+                  {job.queue_position && job.queue_position > 1
+                    ? `Waiting in queue (#${job.queue_position}) — starts in ~${(job.queue_position - 1) * 20}s`
+                    : 'Next in queue — Video download starting in ~5s...'}
+                </span>
+              </span>
+            ) : job.progress === 0 && !isDone && !isFailed ? (
+              <span className="flex items-center space-x-1.5 text-amber-300">
+                <Loader2 className="w-3 h-3 animate-spin text-amber-400" />
+                <span>Connecting to video source & starting download...</span>
+              </span>
+            ) : (
+              'Overall Progress'
+            )}
+          </span>
+          <span className="font-mono font-bold text-rose-400 text-sm">
+            {job.status === 'queued'
+              ? `Queue #${job.queue_position || 1}`
+              : job.progress === 0 && !isDone && !isFailed
+              ? 'Starting...'
+              : `${job.progress}%`}
+          </span>
         </div>
         <div className="h-3 w-full bg-zinc-950 rounded-full overflow-hidden p-0.5 border border-zinc-800">
           <div
-            className="h-full bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 rounded-full transition-all duration-300 shadow-lg shadow-rose-600/30"
-            style={{ width: `${Math.max(3, job.progress)}%` }}
+            className={`h-full bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 rounded-full transition-all duration-300 shadow-lg shadow-rose-600/30 ${
+              (job.progress === 0 || job.status === 'queued') && !isDone && !isFailed ? 'w-24 animate-pulse' : ''
+            }`}
+            style={{ width: job.progress > 0 ? `${job.progress}%` : undefined }}
           />
         </div>
       </div>

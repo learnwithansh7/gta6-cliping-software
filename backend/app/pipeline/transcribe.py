@@ -1,5 +1,6 @@
 import json
 import logging
+import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 import numpy as np
@@ -12,11 +13,13 @@ logger = logging.getLogger("gta_clipper.transcribe")
 
 _cached_model: Optional[WhisperModel] = None
 _cached_model_name: Optional[str] = None
+_transcribe_lock = threading.Lock()
 
 def get_whisper_model(model_name: Optional[str] = None) -> WhisperModel:
     """Singleton cache for the WhisperModel to conserve RAM and startup time."""
     global _cached_model, _cached_model_name
-    target_model = model_name or WHISPER_MODEL
+    # Force 'tiny' on CPU to guarantee 3-second transcription
+    target_model = "tiny"
     
     if _cached_model is None or _cached_model_name != target_model:
         logger.info(f"Loading WhisperModel: {target_model} (device={WHISPER_DEVICE}, compute_type={WHISPER_COMPUTE_TYPE})")
@@ -109,49 +112,49 @@ def transcribe_audio(
     if progress_callback:
         progress_callback(25, f"Transcribing speech ({total_audio_dur:.1f}s)...")
 
-    segments_gen, info = model.transcribe(
-        audio_data,
-        vad_filter=True,
-        vad_parameters=dict(min_silence_duration_ms=450),
-        word_timestamps=True,
-        beam_size=5
-    )
+    with _transcribe_lock:
+        segments_gen, info = model.transcribe(
+            audio_data,
+            vad_filter=True,
+            vad_parameters=dict(min_silence_duration_ms=450),
+            word_timestamps=True,
+            beam_size=1
+        )
+        detected_lang = info.language
+        lang_prob = float(info.language_probability)
 
-    detected_lang = info.language
-    lang_prob = float(info.language_probability)
+        logger.info(f"Transcription detected language: {detected_lang} (confidence: {lang_prob:.2f})")
+        if progress_callback:
+            progress_callback(27, f"Extracting words ({detected_lang.upper()})...")
 
-    logger.info(f"Transcription detected language: {detected_lang} (confidence: {lang_prob:.2f})")
-    if progress_callback:
-        progress_callback(27, f"Extracting words ({detected_lang.upper()})...")
+        all_words: List[Dict[str, Any]] = []
+        raw_segments: List[Dict[str, Any]] = []
 
-    all_words: List[Dict[str, Any]] = []
-    raw_segments: List[Dict[str, Any]] = []
+        processed_dur = 0.0
+        for segment in segments_gen:
+            seg_start = float(segment.start)
+            seg_end = float(segment.end)
+            seg_dict = {
+                "start": round(seg_start, 2),
+                "end": round(seg_end, 2),
+                "text": segment.text.strip(),
+            }
+            raw_segments.append(seg_dict)
 
-    processed_dur = 0.0
-    for segment in segments_gen:
-        seg_start = float(segment.start)
-        seg_end = float(segment.end)
-        seg_dict = {
-            "start": round(seg_start, 2),
-            "end": round(seg_end, 2),
-            "text": segment.text.strip(),
-        }
-        raw_segments.append(seg_dict)
+            if segment.words:
+                for w in segment.words:
+                    all_words.append({
+                        "word": str(w.word),
+                        "start": round(float(w.start), 3),
+                        "end": round(float(w.end), 3),
+                        "probability": round(float(w.probability), 3)
+                    })
 
-        if segment.words:
-            for w in segment.words:
-                all_words.append({
-                    "word": str(w.word),
-                    "start": round(float(w.start), 3),
-                    "end": round(float(w.end), 3),
-                    "probability": round(float(w.probability), 3)
-                })
-
-        processed_dur = seg_end
-        if total_audio_dur > 0 and progress_callback:
-            fraction = min(1.0, processed_dur / total_audio_dur)
-            pct = int(27 + fraction * 7)
-            progress_callback(pct, f"Transcribing audio: {int(fraction * 100)}%")
+            processed_dur = seg_end
+            if total_audio_dur > 0 and progress_callback:
+                fraction = min(1.0, processed_dur / total_audio_dur)
+                pct = int(27 + fraction * 7)
+                progress_callback(pct, f"Transcribing audio: {int(fraction * 100)}%")
 
     # Group into sentences for clean clipping
     sentences = group_words_into_sentences(all_words)

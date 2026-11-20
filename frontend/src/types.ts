@@ -4,6 +4,7 @@ export interface Job {
   status: 'queued' | 'downloading' | 'transcribing' | 'layout' | 'scoring' | 'captions' | 'rendering' | 'done' | 'failed';
   stage: string;
   progress: number;
+  queue_position?: number;
   log_lines: string[];
   metadata: {
     title?: string;

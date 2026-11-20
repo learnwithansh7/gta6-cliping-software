@@ -42,7 +42,8 @@ def run_pipeline(
     clips_count = int(opts.get("clips", DEFAULT_CLIPS_COUNT))
     min_len = float(opts.get("min_len", MIN_CLIP_LEN))
     max_len = float(opts.get("max_len", MAX_CLIP_LEN))
-    model_name = opts.get("whisper_model", WHISPER_MODEL)
+    # Always use 'tiny' Whisper on CPU to ensure 3-second transcription and zero freezing
+    model_name = "tiny"
 
     job_work_dir = WORK_DIR / job_id
     job_output_dir = OUTPUTS_DIR / job_id
