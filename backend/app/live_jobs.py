@@ -67,11 +67,17 @@ class LiveStreamManager:
             self.active_monitor = None
         return {"status": "stopped", "is_active": False}
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self, user_id: Optional[str] = None) -> Dict[str, Any]:
         with self._jobs_lock:
-            active_list = list(self.active_jobs.values())
+            if user_id:
+                active_list = [j for j in self.active_jobs.values() if j.get("user_id") in (user_id, "all")]
+            else:
+                active_list = list(self.active_jobs.values())
         with self._clips_lock:
-            clips_list = list(reversed(self.live_clips)) # newest first
+            if user_id:
+                clips_list = [c for c in reversed(self.live_clips) if c.get("user_id") in (user_id, "all")]
+            else:
+                clips_list = list(reversed(self.live_clips)) # newest first
 
         status_data = {
             "is_active": self.active_monitor.is_alive() if self.active_monitor else False,
@@ -91,7 +97,7 @@ class LiveStreamManager:
                 self.active_jobs[job_id]["status"] = status
                 self.active_jobs[job_id]["progress_msg"] = progress_msg
 
-    def trigger_manual_clip(self, duration: Optional[float] = None) -> Dict[str, Any]:
+    def trigger_manual_clip(self, duration: Optional[float] = None, user_id: str = "anonymous") -> Dict[str, Any]:
         """Manually trigger immediate clip from the live stream buffer without blocking subsequent clicks."""
         if not self.active_monitor or not self.active_monitor.is_alive():
             raise RuntimeError("No active live stream is currently being monitored.")
@@ -115,6 +121,7 @@ class LiveStreamManager:
         with self._jobs_lock:
             self.active_jobs[live_job_id] = {
                 "job_id": live_job_id,
+                "user_id": user_id,
                 "status": "capturing",
                 "progress_msg": f"Capturing rolling {int(target_dur)}s live buffer...",
                 "duration": target_dur,
@@ -122,8 +129,8 @@ class LiveStreamManager:
                 "started_at": clip_timestamp
             }
 
-        logger.info(f"Enqueued manual live clip {live_job_id} ({target_dur}s)")
-        self._executor.submit(self._process_live_clip, live_job_id, spike_info, "manual", target_dur)
+        logger.info(f"Enqueued manual live clip {live_job_id} ({target_dur}s, user={user_id})")
+        self._executor.submit(self._process_live_clip, live_job_id, spike_info, "manual", target_dur, user_id)
         return {"status": "queued", "job_id": live_job_id, "duration": target_dur}
 
     def _on_spike_triggered(self, spike_info: Dict[str, Any]) -> None:
@@ -136,6 +143,7 @@ class LiveStreamManager:
         with self._jobs_lock:
             self.active_jobs[live_job_id] = {
                 "job_id": live_job_id,
+                "user_id": "all",
                 "status": "capturing",
                 "progress_msg": f"Auto-Spike: Capturing {int(target_dur)}s live buffer...",
                 "duration": target_dur,
@@ -144,9 +152,9 @@ class LiveStreamManager:
             }
 
         logger.info(f"Enqueued auto-spike live clip {live_job_id} ({target_dur}s)")
-        self._executor.submit(self._process_live_clip, live_job_id, spike_info, "auto_spike", target_dur)
+        self._executor.submit(self._process_live_clip, live_job_id, spike_info, "auto_spike", target_dur, "all")
 
-    def _process_live_clip(self, live_job_id: str, spike_info: Dict[str, Any], trigger_type: str = "auto_spike", duration: float = 18.0) -> None:
+    def _process_live_clip(self, live_job_id: str, spike_info: Dict[str, Any], trigger_type: str = "auto_spike", duration: float = 18.0, user_id: str = "anonymous") -> None:
         """Captures rolling segment, transcribes, layouts, and renders 1080x1920 short."""
         video_id = self.stream_info.get("video_id") or "live_stream"
         clip_timestamp = float(spike_info.get("timestamp", time.time()))
@@ -229,6 +237,7 @@ class LiveStreamManager:
                 clip_record = {
                     "id": f"{live_job_id}_01",
                     "job_id": live_job_id,
+                    "user_id": user_id,
                     "index_num": len(self.live_clips) + 1,
                     "start": 0.0,
                     "end": duration,

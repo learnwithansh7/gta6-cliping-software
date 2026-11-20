@@ -17,6 +17,7 @@ def init_db() -> None:
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY,
+                user_id TEXT DEFAULT 'anonymous',
                 url TEXT,
                 status TEXT NOT NULL,
                 stage TEXT NOT NULL,
@@ -29,6 +30,12 @@ def init_db() -> None:
                 updated_at TEXT NOT NULL
             )
         """)
+        # Safe migration if table already existed without user_id
+        try:
+            cursor.execute("ALTER TABLE jobs ADD COLUMN user_id TEXT DEFAULT 'anonymous'")
+        except Exception:
+            pass
+
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS clips (
                 id TEXT PRIMARY KEY,
@@ -51,16 +58,17 @@ def init_db() -> None:
         """)
         conn.commit()
 
-def create_job(job_id: str, url: str, options: Dict[str, Any]) -> Dict[str, Any]:
+def create_job(job_id: str, url: str, options: Dict[str, Any], user_id: str = "anonymous") -> Dict[str, Any]:
     now = datetime.now(timezone.utc).isoformat()
     initial_log = json.dumps([f"[{datetime.now().strftime('%H:%M:%S')}] Job created"])
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO jobs (id, url, status, stage, progress, log, error, metadata, options, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO jobs (id, user_id, url, status, stage, progress, log, error, metadata, options, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             job_id,
+            user_id,
             url,
             "queued",
             "Queued",
@@ -88,10 +96,13 @@ def get_job(job_id: str) -> Optional[Dict[str, Any]]:
         data["options"] = json.loads(data["options"] or "{}")
         return data
 
-def list_jobs(limit: int = 50) -> List[Dict[str, Any]]:
+def list_jobs(user_id: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,))
+        if user_id:
+            cursor.execute("SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT ?", (user_id, limit))
+        else:
+            cursor.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,))
         rows = cursor.fetchall()
         result = []
         for r in rows:
@@ -236,3 +247,6 @@ def reset_interrupted_jobs() -> None:
             WHERE status IN ({placeholders})
         """, active_statuses)
         conn.commit()
+
+# Ensure database tables and migrations run on import
+init_db()

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Film, Sparkles, CheckCircle2, AlertCircle, Settings } from 'lucide-react';
+import { Film, Sparkles, CheckCircle2, AlertCircle, Settings, Lock } from 'lucide-react';
 
 interface HeaderProps {
   health: {
@@ -33,6 +33,11 @@ export const Header: React.FC<HeaderProps> = ({ health, onOpenSettings }) => {
         </div>
 
         <div className="flex items-center space-x-3">
+          <div className="hidden sm:flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px] text-zinc-400 font-mono">
+            <Lock className="w-3 h-3 text-emerald-400" />
+            <span>Private Workspace</span>
+          </div>
+
           {health && (
             <div className="hidden md:flex items-center space-x-3 text-xs bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5">
               <div className="flex items-center space-x-1.5">

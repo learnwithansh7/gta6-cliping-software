@@ -26,6 +26,7 @@ from .config import (
     check_ffmpeg_installed
 )
 from .db import (
+    init_db,
     create_clip,
     create_job,
     list_jobs,
@@ -66,6 +67,7 @@ app.add_middleware(
 # Startup routine
 @app.on_event("startup")
 def on_startup():
+    init_db()
     ffmpeg_ok, ffmpeg_ver = check_ffmpeg_installed()
     if not ffmpeg_ok:
         logger.warning(
@@ -174,19 +176,21 @@ def stop_live_monitor_route():
     return live_stream_manager.stop()
 
 @app.get("/api/live/status")
-def get_live_status_route():
-    return live_stream_manager.get_status()
+def get_live_status_route(request: Request):
+    user_id = request.headers.get("x-user-id")
+    return live_stream_manager.get_status(user_id=user_id)
 
 @app.post("/api/live/clip-now")
-def trigger_manual_live_clip_route(duration: Optional[float] = None):
+def trigger_manual_live_clip_route(request: Request, duration: Optional[float] = None):
     try:
-        return live_stream_manager.trigger_manual_clip(duration=duration)
+        user_id = request.headers.get("x-user-id", "anonymous")
+        return live_stream_manager.trigger_manual_clip(duration=duration, user_id=user_id)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 # ----------------- VOD & FILE JOBS ROUTES ----------------- #
 @app.post("/api/jobs")
-def create_new_job(req: CreateJobRequest):
+def create_new_job(req: CreateJobRequest, request: Request):
     global _active_job_id
     if _active_job_id is not None:
         raise HTTPException(
@@ -194,6 +198,7 @@ def create_new_job(req: CreateJobRequest):
             detail=f"Another job ({_active_job_id}) is currently processing. PC is low-RAM safe; wait for current job to finish."
         )
 
+    user_id = request.headers.get("x-user-id", "anonymous")
     job_id = f"job_{uuid.uuid4().hex[:10]}"
     options = {
         "clips": req.clips,
@@ -206,7 +211,7 @@ def create_new_job(req: CreateJobRequest):
         "whisper_model": req.whisper_model
     }
 
-    create_job(job_id=job_id, url=req.url, options=options)
+    create_job(job_id=job_id, url=req.url, options=options, user_id=user_id)
 
     t = threading.Thread(
         target=_run_job_worker,
@@ -219,8 +224,9 @@ def create_new_job(req: CreateJobRequest):
     return {"job_id": job_id, "status": "queued"}
 
 @app.get("/api/jobs")
-def get_jobs_list():
-    jobs = list_jobs(limit=30)
+def get_jobs_list(request: Request):
+    user_id = request.headers.get("x-user-id")
+    jobs = list_jobs(user_id=user_id, limit=30)
     for j in jobs:
         j["log_lines"] = j.get("log", [])
     return jobs
