@@ -254,9 +254,15 @@ def reset_interrupted_jobs() -> None:
         cursor.execute(f"""
             UPDATE jobs
             SET status = 'failed',
+                stage = 'Failed',
                 error = 'Interrupted by server restart'
             WHERE status IN ({placeholders})
         """, active_statuses)
+        cursor.execute("""
+            UPDATE jobs
+            SET stage = 'Failed'
+            WHERE status = 'failed' AND stage = 'Queued'
+        """)
         conn.commit()
 
 def record_visitor(ip: str, user_agent: Optional[str] = None, country: Optional[str] = None) -> None:

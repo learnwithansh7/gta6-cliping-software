@@ -584,6 +584,11 @@ export const App: React.FC = () => {
             <JobProgress
               job={currentJob}
               onOpenLayoutEditor={() => setShowLayoutModal(true)}
+              onReset={() => {
+                setCurrentJob(null);
+                setActiveJobId(null);
+                setUrl('');
+              }}
             />
           </section>
         )}

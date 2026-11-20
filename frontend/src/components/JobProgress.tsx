@@ -5,6 +5,7 @@ import { Job } from '../types';
 interface JobProgressProps {
   job: Job;
   onOpenLayoutEditor?: () => void;
+  onReset?: () => void;
 }
 
 const STAGES = [
@@ -16,7 +17,7 @@ const STAGES = [
   { key: 'rendering', label: '1080x1920 Split-Screen Render', icon: Video, range: [85, 100] },
 ];
 
-export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEditor }) => {
+export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEditor, onReset }) => {
   const logContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -42,7 +43,7 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
             </span>
           </div>
           <h2 className="text-xl font-bold text-white mt-1">
-            {job.metadata?.title || 'Processing Video Content...'}
+            {job.metadata?.title || (isFailed ? 'Processing Interrupted' : 'Processing Video Content...')}
           </h2>
         </div>
 
@@ -69,7 +70,9 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
             {isDone && <CheckCircle2 className="w-3.5 h-3.5" />}
             {isFailed && <AlertTriangle className="w-3.5 h-3.5" />}
             <span>
-              {job.status === 'queued'
+              {isFailed
+                ? 'FAILED'
+                : job.status === 'queued'
                 ? `In Queue (Position #${job.queue_position || 1})`
                 : job.stage || job.status}
             </span>
@@ -81,7 +84,12 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
       <div className="space-y-2">
         <div className="flex justify-between items-center text-xs">
           <span className="text-zinc-400 font-medium">
-            {job.status === 'queued' ? (
+            {isFailed ? (
+              <span className="flex items-center space-x-1.5 text-rose-400 font-semibold">
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+                <span>Job Failed / Stopped</span>
+              </span>
+            ) : job.status === 'queued' ? (
               <span className="flex items-center space-x-1.5 text-amber-400 font-semibold animate-pulse">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
                 <span>
@@ -100,7 +108,9 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
             )}
           </span>
           <span className="font-mono font-bold text-rose-400 text-sm">
-            {job.status === 'queued'
+            {isFailed
+              ? 'Failed'
+              : job.status === 'queued'
               ? `Queue #${job.queue_position || 1}`
               : job.progress === 0 && !isDone && !isFailed
               ? 'Starting...'
@@ -109,13 +119,61 @@ export const JobProgress: React.FC<JobProgressProps> = ({ job, onOpenLayoutEdito
         </div>
         <div className="h-3 w-full bg-zinc-950 rounded-full overflow-hidden p-0.5 border border-zinc-800">
           <div
-            className={`h-full bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 rounded-full transition-all duration-300 shadow-lg shadow-rose-600/30 ${
-              (job.progress === 0 || job.status === 'queued') && !isDone && !isFailed ? 'w-24 animate-pulse' : ''
+            className={`h-full rounded-full transition-all duration-300 shadow-lg ${
+              isFailed
+                ? 'bg-rose-600 shadow-rose-900/50 w-full'
+                : (job.progress === 0 || job.status === 'queued') && !isDone
+                ? 'w-24 animate-pulse bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 shadow-rose-600/30'
+                : 'bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 shadow-rose-600/30'
             }`}
-            style={{ width: job.progress > 0 ? `${job.progress}%` : undefined }}
+            style={{ width: isFailed ? '100%' : job.progress > 0 ? `${job.progress}%` : undefined }}
           />
         </div>
       </div>
+
+      {/* Error Callout when Job Failed */}
+      {isFailed && (
+        <div className="bg-rose-950/40 border border-rose-800/80 rounded-xl p-4 text-xs space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start space-x-2.5">
+              <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+              <div>
+                <h4 className="font-bold text-rose-200 text-sm">Job Failed</h4>
+                <p className="text-rose-300 mt-1 leading-relaxed">
+                  {job.error || 'The job was stopped before finishing.'}
+                </p>
+              </div>
+            </div>
+            {onReset && (
+              <button
+                onClick={onReset}
+                className="shrink-0 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold text-xs transition shadow-md flex items-center space-x-1"
+              >
+                <span>Try Another Video</span>
+              </button>
+            )}
+          </div>
+
+          {job.error && (job.error.includes('bot') || job.error.includes('traffic') || job.error.includes('Sign in')) && (
+            <div className="bg-black/50 rounded-lg p-3 text-zinc-300 border border-rose-900/40 space-y-1.5">
+              <p className="text-amber-300 font-semibold flex items-center space-x-1.5">
+                <span>⚠️ Why did this happen?</span>
+              </p>
+              <p className="text-zinc-300 text-[11px] leading-relaxed">
+                Over 115 video download requests were submitted from the WhatsApp community in 2 hours. YouTube has placed a temporary anti-bot traffic limit on this server's IP address.
+              </p>
+              <div className="text-zinc-400 text-[11px] pt-1">
+                <strong>What you can do:</strong>
+                <ul className="list-disc list-inside mt-1 space-y-0.5">
+                  <li>Try another video link or live stream link.</li>
+                  <li>Wait 15–30 minutes for YouTube’s IP rate limit to cool down.</li>
+                  <li>Or test immediately using the <span className="text-rose-300 font-semibold">Cached Local Stream Slice</span> link above!</li>
+                </ul>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Stage Stepper */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
