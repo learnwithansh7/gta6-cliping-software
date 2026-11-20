@@ -144,9 +144,9 @@ def download_or_fetch(
     uploader = info.get("uploader", "Unknown")
     heatmap = info.get("heatmap", []) or []
 
-    # If stream > 1 hour (3600s) and no section requested, default to first 10 mins for safety
-    if raw_duration > 3600 and not range_tuple:
-        logger.warning(f"Video duration is {raw_duration}s ({raw_duration/3600:.1f} hours). Defaulting download to first 10 minutes.")
+    # If stream > 15 minutes (900s) and no section requested, slice to first 10 mins for high-speed download
+    if raw_duration > 900 and not range_tuple:
+        logger.warning(f"Video duration is {raw_duration}s ({raw_duration/60:.1f} mins). Fast-slicing download to first 10 minutes.")
         range_tuple = (0.0, 600.0)
         sec_tag = "_sec_0_600"
         expected_video_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}.mp4"
@@ -184,12 +184,12 @@ def download_or_fetch(
         'quiet': True,
         'no_warnings': True,
         'progress_hooks': [ydl_progress_hook],
-        'concurrent_fragment_downloads': 2,
+        'concurrent_fragment_downloads': 5,
+        'buffersize': 1024 * 1024,
     }
 
     if range_tuple:
         ydl_opts_download['download_ranges'] = yt_dlp.utils.download_range_func(None, [range_tuple])
-        ydl_opts_download['force_keyframes_at_cuts'] = True
 
     logger.info(f"Downloading {url} to {outtmpl} (section: {range_tuple})")
     if progress_callback:

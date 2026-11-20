@@ -111,6 +111,8 @@ _active_job_id: Optional[str] = None
 
 def _run_job_worker(job_id: str, url: str, options: Dict[str, Any]):
     global _active_job_id
+    if _active_job_id is not None:
+        update_job(job_id, stage="Queued in background", log_msg=f"Waiting for current job ({_active_job_id}) to complete...")
     with _current_worker_lock:
         _active_job_id = job_id
         try:
@@ -191,13 +193,6 @@ def trigger_manual_live_clip_route(request: Request, duration: Optional[float] =
 # ----------------- VOD & FILE JOBS ROUTES ----------------- #
 @app.post("/api/jobs")
 def create_new_job(req: CreateJobRequest, request: Request):
-    global _active_job_id
-    if _active_job_id is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Another job ({_active_job_id}) is currently processing. PC is low-RAM safe; wait for current job to finish."
-        )
-
     user_id = request.headers.get("x-user-id", "anonymous")
     job_id = f"job_{uuid.uuid4().hex[:10]}"
     options = {
