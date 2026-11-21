@@ -40,15 +40,16 @@ export const App: React.FC = () => {
   const [whisperModel, setWhisperModel] = useState(localStorage.getItem('whisper_model') || 'tiny');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Admin Live Counter (Visible ONLY for you)
+  // Admin Controls (Visible ONLY when ?admin=ansh7 is in the URL)
   const [isAdmin, setIsAdmin] = useState<boolean>(() => {
     const urlParams = new URLSearchParams(window.location.search);
-    const hasAdminParam = urlParams.get('admin') === 'ansh7' || urlParams.get('key') === 'ansh7' || urlParams.get('admin') === 'true';
-    if (hasAdminParam) {
-      localStorage.setItem('gta_admin_token', 'ansh7');
-      return true;
+    const hasAdminParam = urlParams.get('admin') === 'ansh7' || urlParams.get('key') === 'ansh7';
+    if (!hasAdminParam) {
+      // Clear any stored token so the normal link is 100% clean for regular visitors
+      localStorage.removeItem('gta_admin_token');
+      return false;
     }
-    return localStorage.getItem('gta_admin_token') === 'ansh7';
+    return true;
   });
   const [adminStats, setAdminStats] = useState<any>(null);
   const [showAdminModal, setShowAdminModal] = useState(false);
