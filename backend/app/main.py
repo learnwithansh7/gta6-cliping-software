@@ -29,6 +29,7 @@ from .config import (
 )
 from .db import (
     init_db,
+    get_connection,
     create_clip,
     create_job,
     list_jobs,
@@ -201,6 +202,20 @@ def admin_revoke_key(key: str, request: Request):
         raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
     revoked = revoke_license(key)
     return {"success": revoked}
+
+@app.post("/api/admin/reset-analytics")
+def admin_reset_analytics_route(request: Request):
+    req_key = request.headers.get("x-admin-key")
+    if req_key != ADMIN_SECRET_KEY:
+        raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM visitors")
+        cursor.execute("DELETE FROM jobs")
+        cursor.execute("DELETE FROM clips")
+        conn.commit()
+    logger.info("Admin reset all visitor, job, and clip analytics to 0.")
+    return {"success": True, "message": "All analytics reset to 0."}
 
 # ----------------- CUSTOMER VIP / LICENSE ROUTES ----------------- #
 @app.get("/api/license/status")

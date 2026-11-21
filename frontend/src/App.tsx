@@ -52,6 +52,7 @@ export const App: React.FC = () => {
   });
   const [adminStats, setAdminStats] = useState<any>(null);
   const [showAdminModal, setShowAdminModal] = useState(false);
+  const [adminModalTab, setAdminModalTab] = useState<'overview' | 'keys'>('overview');
   const [isAdminLoading, setIsAdminLoading] = useState(false);
 
   const fetchAdminStats = async () => {
@@ -321,7 +322,14 @@ export const App: React.FC = () => {
         onOpenSettings={() => setShowSettingsModal(true)}
         isAdmin={isAdmin}
         adminStats={adminStats}
-        onOpenAdmin={() => setShowAdminModal(true)}
+        onOpenAdmin={() => {
+          setAdminModalTab('overview');
+          setShowAdminModal(true);
+        }}
+        onOpenKeyGen={() => {
+          setAdminModalTab('keys');
+          setShowAdminModal(true);
+        }}
         onUnlockAdmin={handleUnlockAdmin}
         isVip={vipStatus?.is_vip}
         vipDaysLeft={vipStatus?.days_left}
@@ -728,6 +736,7 @@ export const App: React.FC = () => {
           stats={adminStats}
           onRefresh={fetchAdminStats}
           isLoading={isAdminLoading}
+          initialTab={adminModalTab}
         />
       )}
 

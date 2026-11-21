@@ -1,5 +1,5 @@
 import React from 'react';
-import { Film, Sparkles, CheckCircle2, AlertCircle, Settings, Lock, Crown } from 'lucide-react';
+import { Film, Sparkles, CheckCircle2, AlertCircle, Settings, Lock, Crown, Key } from 'lucide-react';
 
 interface HeaderProps {
   health: {
@@ -16,6 +16,7 @@ interface HeaderProps {
   isVip?: boolean;
   vipDaysLeft?: number;
   onOpenVipModal?: () => void;
+  onOpenKeyGen?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -28,6 +29,7 @@ export const Header: React.FC<HeaderProps> = ({
   isVip,
   vipDaysLeft,
   onOpenVipModal,
+  onOpenKeyGen,
 }) => {
   const isHealthy = health?.ffmpeg?.installed ?? true;
   const [logoClicks, setLogoClicks] = React.useState(0);
@@ -60,21 +62,34 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         <div className="flex items-center space-x-3">
-          {/* Admin Live Counter (Visible only to you!) */}
-          {isAdmin && adminStats && (
-            <button
-              onClick={onOpenAdmin}
-              className="flex items-center space-x-2 px-3 py-1.5 rounded-lg bg-emerald-950/90 border border-emerald-500/60 hover:bg-emerald-900/80 text-xs text-emerald-300 font-mono transition shadow-lg shadow-emerald-950/50 cursor-pointer"
-              title="Click to view live analytics"
-            >
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-              </span>
-              <span className="font-bold">
-                Live: {adminStats.total_visitors || 0} Visitors • {adminStats.total_users || 0} Users
-              </span>
-            </button>
+          {/* Admin Live Counter & Key Generator (Visible only to you!) */}
+          {isAdmin && (
+            <>
+              {adminStats && (
+                <button
+                  onClick={onOpenAdmin}
+                  className="flex items-center space-x-2 px-3 py-1.5 rounded-lg bg-emerald-950/90 border border-emerald-500/60 hover:bg-emerald-900/80 text-xs text-emerald-300 font-mono transition shadow-lg shadow-emerald-950/50 cursor-pointer"
+                  title="Click to view live analytics"
+                >
+                  <span className="relative flex h-2 w-2">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                  </span>
+                  <span className="font-bold">
+                    Live: {adminStats.total_visitors || 0} Visitors • {adminStats.total_users || 0} Users
+                  </span>
+                </button>
+              )}
+
+              <button
+                onClick={onOpenKeyGen}
+                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-black font-extrabold text-xs transition shadow-lg shadow-amber-950/50 cursor-pointer active:scale-95"
+                title="Click to generate VIP keys for paying customers"
+              >
+                <Key className="w-3.5 h-3.5 fill-current text-black" />
+                <span>🔑 Key Gen</span>
+              </button>
+            </>
           )}
 
           {/* VIP Upgrade / Active Status Button */}

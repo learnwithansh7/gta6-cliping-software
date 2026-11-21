@@ -7,6 +7,7 @@ interface AdminStatsModalProps {
   stats: any;
   onRefresh: () => void;
   isLoading: boolean;
+  initialTab?: 'overview' | 'keys' | 'queue' | 'creators' | 'visitors';
 }
 
 export const AdminStatsModal: React.FC<AdminStatsModalProps> = ({
@@ -15,11 +16,38 @@ export const AdminStatsModal: React.FC<AdminStatsModalProps> = ({
   stats,
   onRefresh,
   isLoading,
+  initialTab,
 }) => {
-  const [tab, setTab] = useState<'overview' | 'keys' | 'queue' | 'creators' | 'visitors'>('overview');
+  const [tab, setTab] = useState<'overview' | 'keys' | 'queue' | 'creators' | 'visitors'>(initialTab || 'overview');
   const [cookiesStatus, setCookiesStatus] = useState<{ has_cookies: boolean; size?: number; updated_at?: string } | null>(null);
   const [uploadingCookies, setUploadingCookies] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (initialTab) {
+      setTab(initialTab);
+    }
+  }, [initialTab, isOpen]);
+
+  const handleResetAnalytics = async () => {
+    if (!confirm('Are you sure you want to reset all visitor and job counts to 0?')) return;
+    setIsResetting(true);
+    try {
+      const res = await fetch('/api/admin/reset-analytics', {
+        method: 'POST',
+        headers: { 'X-Admin-Key': 'ansh7' }
+      });
+      if (res.ok) {
+        alert('All visitor and job analytics have been reset to 0!');
+        onRefresh();
+      }
+    } catch (e) {
+      alert('Error resetting analytics: ' + e);
+    } finally {
+      setIsResetting(false);
+    }
+  };
 
   // VIP Key Generator state
   const [keysList, setKeysList] = useState<any[]>([]);
@@ -374,6 +402,23 @@ export const AdminStatsModal: React.FC<AdminStatsModalProps> = ({
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
+              </div>
+
+              {/* Reset Analytics Button */}
+              <div className="bg-zinc-950 p-4 rounded-xl border border-zinc-800 text-xs flex items-center justify-between">
+                <div>
+                  <div className="font-semibold text-zinc-200">Reset Analytics Counters</div>
+                  <p className="text-zinc-500 text-[11px]">Clear all past testing history to start fresh at 0 visitors and 0 jobs.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResetAnalytics}
+                  disabled={isResetting}
+                  className="px-3 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-800/80 text-rose-300 font-semibold text-xs transition flex items-center space-x-1.5 disabled:opacity-50 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isResetting ? 'Resetting...' : 'Reset to 0'}</span>
+                </button>
               </div>
             </div>
           )}
