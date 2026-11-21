@@ -39,6 +39,7 @@ def download_or_fetch(
     url_or_path: str,
     section: Optional[str] = None,
     quality: str = "hd",
+    clips_count: int = 4,
     progress_callback: Optional[Callable[[int, str], None]] = None
 ) -> Tuple[Path, Dict[str, Any]]:
     """
@@ -191,11 +192,12 @@ def download_or_fetch(
             progress_callback(10, f"Live video buffer ready: {title}")
         return live_video_path, metadata
 
-    # If video > 2 minutes (120s) and no section requested, slice to 90s for ultra-fast clipping
-    if raw_duration > 120 and not range_tuple:
-        logger.warning(f"Video duration is {raw_duration}s ({raw_duration/60:.1f} mins). Fast-slicing to 90s for ultra-fast clipping.")
-        range_tuple = (0.0, 90.0)
-        sec_tag = "_sec_0_90"
+    # If video > 2 minutes (120s) and no section requested, slice enough duration for the requested clips (min 300s / 5 mins)
+    target_slice = min(float(raw_duration), max(300.0, float(clips_count) * 75.0))
+    if raw_duration > target_slice and not range_tuple:
+        logger.warning(f"Video duration is {raw_duration}s ({raw_duration/60:.1f} mins). Fast-slicing to {int(target_slice)}s ({target_slice/60:.1f} mins) to yield {clips_count} distinct clips.")
+        range_tuple = (0.0, target_slice)
+        sec_tag = f"_sec_0_{int(target_slice)}"
         expected_video_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}{q_tag}.mp4"
         cached_meta_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}{q_tag}_meta.json"
         if expected_video_path.exists() and cached_meta_path.exists():

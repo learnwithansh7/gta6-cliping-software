@@ -73,6 +73,7 @@ def run_pipeline(
             url_or_path,
             section=section,
             quality=opts.get("quality", "hd"),
+            clips_count=clips_count,
             progress_callback=lambda p, m: progress_callback(p, m, "Downloading")
         )
         update_job(job_id, metadata=metadata)
@@ -137,10 +138,12 @@ def run_pipeline(
         )
         # Filter for middle section if requested (e.g. gameplay focus)
         from_middle = opts.get("from_middle", False)
-        if from_middle and total_duration > 60:
-            mid_start = total_duration * 0.25
-            mid_end = total_duration * 0.85
-            candidates = [c for c in candidates if c["start"] >= mid_start and c["end"] <= mid_end] or candidates
+        if from_middle and total_duration >= 240:
+            mid_start = total_duration * 0.15
+            mid_end = total_duration * 0.90
+            mid_cands = [c for c in candidates if c["start"] >= mid_start and c["end"] <= mid_end]
+            if len(mid_cands) >= clips_count:
+                candidates = mid_cands
 
         progress_callback(52, f"Generated {len(candidates)} candidate windows", "Scoring")
 
@@ -149,7 +152,8 @@ def run_pipeline(
             energy_data=energy_data,
             heatmap_data=metadata.get("heatmap", []),
             top_n=clips_count,
-            min_gap=5.0,
+            min_gap=4.0,
+            total_duration=total_duration,
             progress_callback=lambda p, m: progress_callback(p, m, "Scoring")
         )
 

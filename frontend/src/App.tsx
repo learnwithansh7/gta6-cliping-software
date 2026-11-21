@@ -413,10 +413,41 @@ export const App: React.FC = () => {
               </button>
             </div>
 
-            {/* Quality Selector & Estimated Completion Time */}
-            <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-3 max-w-xl mx-auto shadow-xl">
+            {/* Controls: Clips Count & Quality Selector */}
+            <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-3.5 max-w-xl mx-auto shadow-xl space-y-3">
+              {/* Row 1: Clips Count Selector */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 pb-2.5 border-b border-zinc-800/80">
+                <div className="flex items-center space-x-1.5 text-xs text-zinc-300 font-semibold self-start sm:self-auto">
+                  <Layers className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Clips to Cut:</span>
+                </div>
+
+                <div className="flex items-center gap-1.5 p-1 bg-zinc-950 rounded-xl border border-zinc-800 w-full sm:w-auto overflow-x-auto">
+                  {[2, 4, 6, 8, 10].map((num) => (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => setClipsCount(num)}
+                      className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center justify-center space-x-1 cursor-pointer ${
+                        clipsCount === num
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-400/60 shadow-sm'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      <span>{num} Clips</span>
+                      {num === 4 && (
+                        <span className="text-[9px] uppercase font-mono px-1 py-0.2 rounded bg-amber-500/30 text-amber-300 ml-1 hidden sm:inline">
+                          Best
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Row 2: Quality Selector */}
               <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5">
-                <div className="flex items-center space-x-1.5 text-xs text-zinc-300 font-semibold">
+                <div className="flex items-center space-x-1.5 text-xs text-zinc-300 font-semibold self-start sm:self-auto">
                   <Sparkles className="w-3.5 h-3.5 text-rose-400" />
                   <span>Reel Quality:</span>
                 </div>

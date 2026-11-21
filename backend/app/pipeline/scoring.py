@@ -159,7 +159,8 @@ def score_and_rank_candidates(
     weights: Optional[Dict[str, float]] = None,
     hype_words: Optional[List[str]] = None,
     top_n: int = 5,
-    min_gap: float = 5.0,
+    min_gap: float = 4.0,
+    total_duration: float = 0.0,
     progress_callback: Optional[Callable[[int, str], None]] = None
 ) -> List[Dict[str, Any]]:
     """
@@ -240,7 +241,7 @@ def score_and_rank_candidates(
     if progress_callback:
         progress_callback(68, f"Filtering top {top_n} clips with min gap {min_gap}s...")
 
-    # Greedy non-overlapping selection
+    # Pass 1: Strict non-overlapping selection with min_gap
     selected_clips: List[Dict[str, Any]] = []
     for cand in scored_candidates:
         if len(selected_clips) >= top_n:
@@ -249,17 +250,80 @@ def score_and_rank_candidates(
         c_start = cand["start"]
         c_end = cand["end"]
 
-        # Check collision with already selected clips
         conflict = False
         for chosen in selected_clips:
-            # Overlap or closer than min_gap
             if not (c_end + min_gap <= chosen["start"] or c_start >= chosen["end"] + min_gap):
                 conflict = True
                 break
 
         if not conflict:
-            cand["index_num"] = len(selected_clips) + 1
             selected_clips.append(cand)
+
+    # Pass 2: If still fewer than top_n, relax gap to 1.0s to fill slots from candidate speech windows
+    if len(selected_clips) < top_n:
+        for cand in scored_candidates:
+            if len(selected_clips) >= top_n:
+                break
+            if any(c["start"] == cand["start"] and c["end"] == cand["end"] for c in selected_clips):
+                continue
+            c_start = cand["start"]
+            c_end = cand["end"]
+            conflict = False
+            for chosen in selected_clips:
+                if not (c_end + 1.0 <= chosen["start"] or c_start >= chosen["end"] + 1.0):
+                    conflict = True
+                    break
+            if not conflict:
+                selected_clips.append(cand)
+
+    # Pass 3: If speech was sparse, fill remaining slots with highest audio energy moments
+    if len(selected_clips) < top_n and total_duration > 20:
+        step = 5.0
+        cur = 0.0
+        extra_cands: List[Dict[str, Any]] = []
+        clip_len = 18.0
+        while cur + clip_len <= total_duration:
+            c_start = cur
+            c_end = cur + clip_len
+            conflict = False
+            for chosen in selected_clips:
+                if not (c_end <= chosen["start"] or c_start >= chosen["end"]):
+                    conflict = True
+                    break
+            if not conflict:
+                audio_info = get_window_energy(energy_data, c_start, c_end)
+                extra_cands.append({
+                    "start": round(c_start, 2),
+                    "end": round(c_end, 2),
+                    "duration": clip_len,
+                    "first_sentence": "",
+                    "text": "",
+                    "sentences": [],
+                    "sentence_indices": (-1, -1),
+                    "score": round(audio_info["score"], 1),
+                    "score_breakdown": {
+                        "audio": audio_info,
+                        "hype": {"score": 0, "words": []},
+                        "hook": {"score": 0, "reason": "action"}
+                    }
+                })
+            cur += step
+
+        extra_cands.sort(key=lambda x: x["score"], reverse=True)
+        for ec in extra_cands:
+            if len(selected_clips) >= top_n:
+                break
+            conflict = False
+            for chosen in selected_clips:
+                if not (ec["end"] <= chosen["start"] or ec["start"] >= chosen["end"]):
+                    conflict = True
+                    break
+            if not conflict:
+                selected_clips.append(ec)
+
+    # Ensure clean 1-based sequential indexing
+    for i, c in enumerate(selected_clips):
+        c["index_num"] = i + 1
 
     if progress_callback:
         progress_callback(75, f"Selected {len(selected_clips)} viral candidate clips")
