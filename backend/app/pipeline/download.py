@@ -192,8 +192,8 @@ def download_or_fetch(
             progress_callback(10, f"Live video buffer ready: {title}")
         return live_video_path, metadata
 
-    # If video > 2 minutes (120s) and no section requested, slice enough duration for the requested clips (min 300s / 5 mins)
-    target_slice = min(float(raw_duration), max(300.0, float(clips_count) * 75.0))
+    # Slice enough duration for the requested clips (e.g. 180s / 3 mins for 4 clips)
+    target_slice = min(float(raw_duration), max(160.0, float(clips_count) * 45.0))
     if raw_duration > target_slice and not range_tuple:
         logger.warning(f"Video duration is {raw_duration}s ({raw_duration/60:.1f} mins). Fast-slicing to {int(target_slice)}s ({target_slice/60:.1f} mins) to yield {clips_count} distinct clips.")
         range_tuple = (0.0, target_slice)
@@ -259,14 +259,15 @@ def download_or_fetch(
     if progress_callback:
         progress_callback(2, f"Starting download: {title}")
 
+    dl_timeout = max(360, int((range_tuple[1] - range_tuple[0]) * 2.5) if range_tuple else 360)
     try:
         with yt_dlp.YoutubeDL(ydl_opts_download) as ydl:
             with ThreadPoolExecutor(max_workers=1) as dl_pool:
                 fut = dl_pool.submit(ydl.download, [url])
-                fut.result(timeout=120)
+                fut.result(timeout=dl_timeout)
     except TimeoutError:
-        logger.error(f"Download timed out after 120s for {url}")
-        raise RuntimeError("Download timed out (exceeded 120s). Video source is slow or rate-limited; please try another video or live stream.")
+        logger.error(f"Download timed out after {dl_timeout}s for {url}")
+        raise RuntimeError(f"Download timed out (exceeded {dl_timeout}s). Video source is slow or rate-limited; please try another video or live stream.")
     except Exception as e:
         raise RuntimeError(f"Download failed: {str(e)}")
 
