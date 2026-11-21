@@ -196,8 +196,18 @@ def download_or_fetch(
         logger.warning(f"Video duration is {raw_duration}s ({raw_duration/60:.1f} mins). Fast-slicing to 90s for ultra-fast clipping.")
         range_tuple = (0.0, 90.0)
         sec_tag = "_sec_0_90"
-        expected_video_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}.mp4"
-        cached_meta_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}_meta.json"
+        expected_video_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}{q_tag}.mp4"
+        cached_meta_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}{q_tag}_meta.json"
+        if expected_video_path.exists() and cached_meta_path.exists():
+            logger.info(f"Using cached sliced video for URL: {url} -> {expected_video_path}")
+            try:
+                with open(cached_meta_path, "r", encoding="utf-8") as f:
+                    metadata = json.load(f)
+                if progress_callback:
+                    progress_callback(10, f"Using cached download: {metadata.get('title', 'Video')}")
+                return expected_video_path, metadata
+            except Exception:
+                pass
 
     effective_duration = (range_tuple[1] - range_tuple[0]) if range_tuple else raw_duration
 
@@ -262,10 +272,16 @@ def download_or_fetch(
     if expected_video_path.exists():
         final_video_path = expected_video_path
     else:
-        candidates = list(DOWNLOADS_DIR.glob(f"{url_hash}{sec_tag}.*"))
-        non_meta = [c for c in candidates if not c.name.endswith(".json")]
-        if non_meta:
-            final_video_path = non_meta[0]
+        # Check for any valid video file starting with url_hash
+        candidates = [
+            f for f in DOWNLOADS_DIR.glob(f"{url_hash}*")
+            if f.is_file() and f.suffix.lower() in [".mp4", ".mkv", ".webm", ".ts", ".mov"] and not f.name.endswith(".part")
+        ]
+        matching_sec = [c for c in candidates if sec_tag and sec_tag in c.name]
+        if matching_sec:
+            final_video_path = matching_sec[0]
+        elif candidates:
+            final_video_path = candidates[0]
         else:
             raise FileNotFoundError(f"Downloaded video file not found for hash {url_hash}")
 
