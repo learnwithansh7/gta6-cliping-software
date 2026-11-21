@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Users, Globe, Film, Activity, RefreshCw, ShieldCheck, Clock, ExternalLink, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { X, Users, Globe, Film, Activity, RefreshCw, ShieldCheck, Clock, ExternalLink, CheckCircle2, AlertTriangle, Key, Crown, Zap, Copy, Check, MessageSquare, Trash2 } from 'lucide-react';
 
 interface AdminStatsModalProps {
   isOpen: boolean;
@@ -16,10 +16,80 @@ export const AdminStatsModal: React.FC<AdminStatsModalProps> = ({
   onRefresh,
   isLoading,
 }) => {
-  const [tab, setTab] = useState<'overview' | 'creators' | 'visitors' | 'queue'>('overview');
+  const [tab, setTab] = useState<'overview' | 'keys' | 'queue' | 'creators' | 'visitors'>('overview');
   const [cookiesStatus, setCookiesStatus] = useState<{ has_cookies: boolean; size?: number; updated_at?: string } | null>(null);
   const [uploadingCookies, setUploadingCookies] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // VIP Key Generator state
+  const [keysList, setKeysList] = useState<any[]>([]);
+  const [customerLabel, setCustomerLabel] = useState('');
+  const [isGeneratingKey, setIsGeneratingKey] = useState(false);
+  const [lastGeneratedKey, setLastGeneratedKey] = useState<any | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const fetchKeys = async () => {
+    try {
+      const res = await fetch('/api/admin/keys', {
+        headers: { 'X-Admin-Key': 'ansh7' }
+      });
+      if (res.ok) {
+        setKeysList(await res.json());
+      }
+    } catch (err) {
+      console.error('Failed to load keys:', err);
+    }
+  };
+
+  const handleGenerateKey = async (planType: 'weekly' | 'monthly') => {
+    setIsGeneratingKey(true);
+    try {
+      const res = await fetch('/api/admin/keys/generate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Key': 'ansh7'
+        },
+        body: JSON.stringify({
+          plan_type: planType,
+          label: customerLabel.trim()
+        })
+      });
+      if (res.ok) {
+        const newLic = await res.json();
+        setLastGeneratedKey(newLic);
+        setCustomerLabel('');
+        fetchKeys();
+      } else {
+        alert('Failed to generate VIP key');
+      }
+    } catch (err) {
+      alert('Error generating key: ' + err);
+    } finally {
+      setIsGeneratingKey(false);
+    }
+  };
+
+  const handleRevokeKey = async (key: string) => {
+    if (!confirm(`Are you sure you want to revoke VIP key ${key}?`)) return;
+    try {
+      const res = await fetch(`/api/admin/keys/${key}`, {
+        method: 'DELETE',
+        headers: { 'X-Admin-Key': 'ansh7' }
+      });
+      if (res.ok) {
+        fetchKeys();
+      }
+    } catch (err) {
+      alert('Error revoking key: ' + err);
+    }
+  };
+
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedKey(text);
+    setTimeout(() => setCopiedKey(null), 2000);
+  };
 
   const fetchCookiesStatus = async () => {
     try {
@@ -33,6 +103,7 @@ export const AdminStatsModal: React.FC<AdminStatsModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       fetchCookiesStatus();
+      fetchKeys();
     }
   }, [isOpen]);
 
@@ -159,10 +230,10 @@ export const AdminStatsModal: React.FC<AdminStatsModalProps> = ({
         </div>
 
         {/* Tab Buttons */}
-        <div className="flex border-b border-zinc-800 px-6 gap-2 text-xs font-medium text-zinc-400">
+        <div className="flex border-b border-zinc-800 px-6 gap-2 text-xs font-medium text-zinc-400 overflow-x-auto">
           <button
             onClick={() => setTab('overview')}
-            className={`py-3 px-3 border-b-2 font-semibold transition ${
+            className={`py-3 px-3 border-b-2 font-semibold transition whitespace-nowrap ${
               tab === 'overview'
                 ? 'border-emerald-500 text-emerald-400'
                 : 'border-transparent hover:text-zinc-200'
@@ -171,8 +242,24 @@ export const AdminStatsModal: React.FC<AdminStatsModalProps> = ({
             Overview & Status
           </button>
           <button
+            onClick={() => setTab('keys')}
+            className={`py-3 px-3 border-b-2 font-semibold transition flex items-center space-x-1.5 whitespace-nowrap ${
+              tab === 'keys'
+                ? 'border-amber-400 text-amber-300'
+                : 'border-transparent hover:text-zinc-200'
+            }`}
+          >
+            <Key className="w-3.5 h-3.5 text-amber-400" />
+            <span>🔑 VIP Key Gen</span>
+            {keysList.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-400 font-mono text-[10px]">
+                {keysList.length}
+              </span>
+            )}
+          </button>
+          <button
             onClick={() => setTab('queue')}
-            className={`py-3 px-3 border-b-2 font-semibold transition flex items-center space-x-1.5 ${
+            className={`py-3 px-3 border-b-2 font-semibold transition flex items-center space-x-1.5 whitespace-nowrap ${
               tab === 'queue'
                 ? 'border-emerald-500 text-emerald-400'
                 : 'border-transparent hover:text-zinc-200'
@@ -187,7 +274,7 @@ export const AdminStatsModal: React.FC<AdminStatsModalProps> = ({
           </button>
           <button
             onClick={() => setTab('creators')}
-            className={`py-3 px-3 border-b-2 font-semibold transition ${
+            className={`py-3 px-3 border-b-2 font-semibold transition whitespace-nowrap ${
               tab === 'creators'
                 ? 'border-emerald-500 text-emerald-400'
                 : 'border-transparent hover:text-zinc-200'
@@ -197,7 +284,7 @@ export const AdminStatsModal: React.FC<AdminStatsModalProps> = ({
           </button>
           <button
             onClick={() => setTab('visitors')}
-            className={`py-3 px-3 border-b-2 font-semibold transition ${
+            className={`py-3 px-3 border-b-2 font-semibold transition whitespace-nowrap ${
               tab === 'visitors'
                 ? 'border-emerald-500 text-emerald-400'
                 : 'border-transparent hover:text-zinc-200'
@@ -287,6 +374,184 @@ export const AdminStatsModal: React.FC<AdminStatsModalProps> = ({
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'keys' && (
+            <div className="space-y-4">
+              {/* Mobile Generator Controls */}
+              <div className="bg-zinc-950 p-4 rounded-xl border border-amber-500/30 text-xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-2">
+                    <Key className="w-4 h-4 text-amber-400" />
+                    <span className="font-bold text-white text-sm">Mobile Phone VIP Key Generator</span>
+                  </div>
+                  <span className="text-[10px] text-zinc-500 font-mono">1-Tap WhatsApp Share</span>
+                </div>
+                <p className="text-zinc-400 text-xs">
+                  Tap below when you see payment on PhonePe/Paytm. Generate key & send straight to customer's WhatsApp without opening laptop!
+                </p>
+
+                {/* Optional Customer Label */}
+                <div>
+                  <label className="text-[11px] text-zinc-400 font-medium block mb-1">
+                    Customer Name or Phone (Optional note):
+                  </label>
+                  <input
+                    type="text"
+                    value={customerLabel}
+                    onChange={(e) => setCustomerLabel(e.target.value)}
+                    placeholder="e.g. Rahul Sharma or 9876543210"
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-white placeholder:text-zinc-600 outline-none focus:border-amber-400"
+                  />
+                </div>
+
+                {/* 2 Big Touch-Friendly Buttons */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateKey('weekly')}
+                    disabled={isGeneratingKey}
+                    className="py-3 px-4 rounded-xl bg-gradient-to-r from-amber-600 to-yellow-600 hover:from-amber-500 hover:to-yellow-500 text-black font-bold text-xs flex items-center justify-center space-x-2 transition shadow-lg shadow-amber-950/40 disabled:opacity-50 cursor-pointer active:scale-95"
+                  >
+                    <Zap className="w-4 h-4 fill-current" />
+                    <span>⚡ Generate 7-Day Key (₹49)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateKey('monthly')}
+                    disabled={isGeneratingKey}
+                    className="py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-rose-500 to-pink-500 hover:from-amber-400 hover:to-pink-400 text-white font-bold text-xs flex items-center justify-center space-x-2 transition shadow-lg shadow-rose-950/40 disabled:opacity-50 cursor-pointer active:scale-95"
+                  >
+                    <Crown className="w-4 h-4 fill-current" />
+                    <span>🌟 Generate 30-Day Key (₹149)</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Just-Generated Key Display Card */}
+              {lastGeneratedKey && (
+                <div className="bg-gradient-to-r from-amber-950/70 via-zinc-900 to-emerald-950/60 border-2 border-amber-400/80 rounded-xl p-4 text-xs space-y-3 animate-fade-in shadow-xl shadow-amber-950/50">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-amber-400">
+                      ✅ New VIP Key Generated!
+                    </span>
+                    <span className="text-[11px] text-zinc-400 font-mono">
+                      {lastGeneratedKey.duration_days} Days Access
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-black/60 rounded-xl border border-amber-500/30 flex items-center justify-between">
+                    <div className="font-mono text-xl sm:text-2xl font-black text-amber-300 tracking-wider select-all">
+                      {lastGeneratedKey.key}
+                    </div>
+                    <button
+                      onClick={() => copyToClipboard(lastGeneratedKey.key)}
+                      className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white font-semibold transition flex items-center space-x-1.5"
+                    >
+                      {copiedKey === lastGeneratedKey.key ? (
+                        <>
+                          <Check className="w-4 h-4 text-emerald-400" />
+                          <span className="text-emerald-400 text-xs">Copied!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4" />
+                          <span className="text-xs">Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Send on WhatsApp Button */}
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(
+                      `🎉 Thanks for purchasing GTA Clipper VIP!\n\n🔑 Your VIP Key: ${lastGeneratedKey.key}\n⏳ Plan: ${lastGeneratedKey.duration_days} Days Unlimited Access\n🚀 Features: 1080p Ultra HD + Zero Waiting Time\n\n👉 Activate here: ${window.location.origin}`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center space-x-2 transition shadow-lg shadow-emerald-950 cursor-pointer"
+                  >
+                    <MessageSquare className="w-4 h-4 fill-current" />
+                    <span>💬 Tap to Send Key via WhatsApp</span>
+                  </a>
+                </div>
+              )}
+
+              {/* Active Subscriptions / Keys List */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs text-zinc-400">
+                  <span>Generated Keys History ({keysList.length}):</span>
+                  <button onClick={fetchKeys} className="text-emerald-400 hover:underline flex items-center space-x-1">
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+
+                {keysList.length === 0 ? (
+                  <div className="text-center py-6 text-zinc-500 text-xs bg-zinc-950 rounded-xl border border-zinc-800">
+                    No keys generated yet. Tap buttons above to create your first VIP key!
+                  </div>
+                ) : (
+                  <div className="divide-y divide-zinc-800/80 bg-zinc-950 rounded-xl border border-zinc-800 overflow-hidden text-xs max-h-64 overflow-y-auto">
+                    {keysList.map((lic: any) => {
+                      const isClaimed = !!lic.activated_at;
+                      const isRevoked = lic.is_active === 0;
+                      return (
+                        <div key={lic.key} className="p-3 flex items-center justify-between hover:bg-zinc-900/40 transition">
+                          <div className="space-y-1">
+                            <div className="flex items-center space-x-2">
+                              <span className="font-mono font-bold text-amber-300 text-sm select-all">{lic.key}</span>
+                              <span className="px-1.5 py-0.2 rounded bg-zinc-800 text-[10px] text-zinc-400 font-mono capitalize">
+                                {lic.plan_type} ({lic.duration_days}d)
+                              </span>
+                              {lic.customer_label && (
+                                <span className="text-[11px] text-zinc-400 font-medium">({lic.customer_label})</span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-zinc-500 font-mono">
+                              {isClaimed
+                                ? `Bound to user ${lic.used_by_user_id?.substring(0, 10)}... (Expires: ${new Date(lic.expires_at).toLocaleDateString()})`
+                                : `Created ${new Date(lic.created_at).toLocaleDateString()} • Unclaimed`}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center space-x-2">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono ${
+                              isRevoked
+                                ? 'bg-rose-950 text-rose-400 border border-rose-800'
+                                : isClaimed
+                                ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                                : 'bg-amber-950 text-amber-300 border border-amber-800'
+                            }`}>
+                              {isRevoked ? 'REVOKED' : isClaimed ? 'ACTIVE' : 'UNCLAIMED'}
+                            </span>
+
+                            <button
+                              onClick={() => copyToClipboard(lic.key)}
+                              className="p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
+                              title="Copy Key"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+
+                            {!isRevoked && (
+                              <button
+                                onClick={() => handleRevokeKey(lic.key)}
+                                className="p-1.5 rounded bg-rose-950/60 hover:bg-rose-900 text-rose-400"
+                                title="Revoke Key"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}

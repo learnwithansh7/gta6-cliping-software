@@ -1,5 +1,5 @@
 import React from 'react';
-import { Film, Sparkles, CheckCircle2, AlertCircle, Settings, Lock } from 'lucide-react';
+import { Film, Sparkles, CheckCircle2, AlertCircle, Settings, Lock, Crown } from 'lucide-react';
 
 interface HeaderProps {
   health: {
@@ -13,6 +13,9 @@ interface HeaderProps {
   adminStats?: any;
   onOpenAdmin?: () => void;
   onUnlockAdmin?: () => void;
+  isVip?: boolean;
+  vipDaysLeft?: number;
+  onOpenVipModal?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -22,6 +25,9 @@ export const Header: React.FC<HeaderProps> = ({
   adminStats,
   onOpenAdmin,
   onUnlockAdmin,
+  isVip,
+  vipDaysLeft,
+  onOpenVipModal,
 }) => {
   const isHealthy = health?.ffmpeg?.installed ?? true;
   const [logoClicks, setLogoClicks] = React.useState(0);
@@ -68,6 +74,27 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="font-bold">
                 Live: {adminStats.total_visitors || 0} Visitors • {adminStats.total_users || 0} Users
               </span>
+            </button>
+          )}
+
+          {/* VIP Upgrade / Active Status Button */}
+          {isVip ? (
+            <button
+              onClick={onOpenVipModal}
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500/20 to-yellow-500/20 border border-amber-400/60 hover:bg-amber-500/30 text-amber-300 text-xs font-bold transition shadow-lg shadow-amber-950/40 cursor-pointer"
+              title="Click to view VIP membership details"
+            >
+              <Crown className="w-3.5 h-3.5 text-amber-400 fill-current" />
+              <span>👑 VIP ({vipDaysLeft || 0}d left)</span>
+            </button>
+          ) : (
+            <button
+              onClick={onOpenVipModal}
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-rose-500 hover:from-amber-400 hover:to-rose-400 text-black text-xs font-black uppercase tracking-wider transition shadow-lg shadow-amber-950/50 cursor-pointer active:scale-95"
+              title="Upgrade to unlock unlimited 1080p reels"
+            >
+              <Crown className="w-3.5 h-3.5 text-black fill-current" />
+              <span>👑 Upgrade to VIP</span>
             </button>
           )}
 

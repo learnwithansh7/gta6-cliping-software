@@ -39,7 +39,13 @@ from .db import (
     update_clip,
     update_job,
     record_visitor,
-    get_admin_stats
+    get_admin_stats,
+    create_license,
+    list_licenses,
+    revoke_license,
+    verify_and_claim_license,
+    get_user_vip_status,
+    get_user_jobs_today_count
 )
 from .jobs import run_pipeline
 from .live_jobs import live_stream_manager
@@ -159,11 +165,64 @@ ADMIN_SECRET_KEY = os.getenv("ADMIN_KEY", "ansh7").strip()
 class AdminAuthRequest(BaseModel):
     key: str
 
+class GenerateLicenseRequest(BaseModel):
+    plan_type: str = Field("monthly", description="weekly | monthly")
+    label: str = Field("", description="Optional customer name or phone")
+
+class ActivateLicenseRequest(BaseModel):
+    key: str = Field(..., description="VIP license key e.g. VIP-30D-XXXX")
+
 @app.post("/api/admin/auth")
 def admin_auth_route(req: AdminAuthRequest):
     if req.key.strip() == ADMIN_SECRET_KEY:
         return {"authenticated": True, "token": ADMIN_SECRET_KEY}
     raise HTTPException(status_code=401, detail="Invalid admin key")
+
+@app.post("/api/admin/keys/generate")
+def admin_generate_key(req: GenerateLicenseRequest, request: Request):
+    req_key = request.headers.get("x-admin-key")
+    if req_key != ADMIN_SECRET_KEY:
+        raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
+    duration = 7 if req.plan_type.lower() == "weekly" else 30
+    lic = create_license(plan_type=req.plan_type.lower(), duration_days=duration, label=req.label)
+    return lic
+
+@app.get("/api/admin/keys")
+def admin_list_keys(request: Request, limit: int = 100):
+    req_key = request.headers.get("x-admin-key")
+    if req_key != ADMIN_SECRET_KEY:
+        raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
+    return list_licenses(limit=limit)
+
+@app.delete("/api/admin/keys/{key}")
+def admin_revoke_key(key: str, request: Request):
+    req_key = request.headers.get("x-admin-key")
+    if req_key != ADMIN_SECRET_KEY:
+        raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
+    revoked = revoke_license(key)
+    return {"success": revoked}
+
+# ----------------- CUSTOMER VIP / LICENSE ROUTES ----------------- #
+@app.get("/api/license/status")
+def get_license_status_route(request: Request):
+    user_id = request.headers.get("x-user-id", "anonymous").strip()
+    status = get_user_vip_status(user_id)
+    today_jobs = get_user_jobs_today_count(user_id)
+    return {
+        **status,
+        "today_jobs": today_jobs,
+        "free_limit": 1
+    }
+
+@app.post("/api/license/activate")
+def activate_license_route(req: ActivateLicenseRequest, request: Request):
+    user_id = request.headers.get("x-user-id", "anonymous").strip()
+    if not user_id or user_id == "anonymous":
+        raise HTTPException(status_code=400, detail="Missing user ID. Please refresh page and try again.")
+    res = verify_and_claim_license(key=req.key, user_id=user_id)
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Failed to activate VIP key."))
+    return res
 
 @app.get("/api/admin/stats")
 def get_admin_live_stats_route(request: Request, key: Optional[str] = None):
@@ -278,7 +337,19 @@ def trigger_manual_live_clip_route(request: Request, duration: Optional[float] =
 # ----------------- VOD & FILE JOBS ROUTES ----------------- #
 @app.post("/api/jobs")
 def create_new_job(req: CreateJobRequest, request: Request):
-    user_id = request.headers.get("x-user-id", "anonymous")
+    user_id = request.headers.get("x-user-id", "anonymous").strip()
+    
+    # VIP & Daily Limit Check
+    vip_status = get_user_vip_status(user_id)
+    is_vip = vip_status.get("is_vip", False)
+    
+    if not is_vip:
+        today_jobs = get_user_jobs_today_count(user_id)
+        if today_jobs >= 1:
+            raise HTTPException(
+                status_code=402,
+                detail="Daily limit reached! Free users can generate 1 video every 24 hours. Upgrade to VIP for unlimited generations, 1080p HD, and zero wait time."
+            )
     
     # Avoid duplicate spamming if user re-submits while a job is running or queued
     user_jobs = list_jobs(user_id=user_id, limit=5)
@@ -298,7 +369,8 @@ def create_new_job(req: CreateJobRequest, request: Request):
         "from_middle": req.from_middle,
         "section": req.section,
         "whisper_model": req.whisper_model,
-        "quality": req.quality or "hd"
+        "quality": "hd" if is_vip else (req.quality or "hd"),
+        "is_vip": is_vip
     }
 
     create_job(job_id=job_id, url=req.url, options=options, user_id=user_id)

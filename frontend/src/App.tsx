@@ -7,6 +7,7 @@ import { LayoutEditorModal } from './components/LayoutEditorModal';
 import { SettingsModal } from './components/SettingsModal';
 import { LiveMonitor } from './components/LiveMonitor';
 import { AdminStatsModal } from './components/AdminStatsModal';
+import { VipUpgradeModal } from './components/VipUpgradeModal';
 import { Job, Clip, Template } from './types';
 
 export const App: React.FC = () => {
@@ -33,6 +34,8 @@ export const App: React.FC = () => {
   // Modals
   const [showLayoutModal, setShowLayoutModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showVipModal, setShowVipModal] = useState(false);
+  const [vipStatus, setVipStatus] = useState<any>(null);
   const [geminiKey, setGeminiKey] = useState(localStorage.getItem('gemini_key') || '');
   const [whisperModel, setWhisperModel] = useState(localStorage.getItem('whisper_model') || 'tiny');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -92,6 +95,7 @@ export const App: React.FC = () => {
     fetchHealth();
     fetchTemplates();
     fetchPastJobs();
+    fetchVipStatus();
   }, []);
 
   // Polling active job
@@ -151,6 +155,19 @@ export const App: React.FC = () => {
       localStorage.setItem('gta_clipper_user_id', uid);
     }
     return uid;
+  };
+
+  const fetchVipStatus = async () => {
+    try {
+      const res = await fetch('/api/license/status', {
+        headers: { 'X-User-Id': getUserId() }
+      });
+      if (res.ok) {
+        setVipStatus(await res.json());
+      }
+    } catch (e) {
+      console.error('Failed to load VIP status:', e);
+    }
   };
 
   const fetchPastJobs = async () => {
@@ -229,7 +246,10 @@ export const App: React.FC = () => {
     try {
       const res = await fetch('/api/jobs', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': getUserId()
+        },
         body: JSON.stringify({
           url: url.trim(),
           clips: Number(clipsCount),
@@ -244,6 +264,11 @@ export const App: React.FC = () => {
         }),
       });
 
+      if (res.status === 402) {
+        setShowVipModal(true);
+        return;
+      }
+
       if (!res.ok) {
         const err = await res.json();
         alert(err.detail || 'Failed to submit job.');
@@ -254,6 +279,7 @@ export const App: React.FC = () => {
       setActiveJobId(data.job_id);
       setClips([]);
       fetchPastJobs();
+      fetchVipStatus();
     } catch (err) {
       alert(`Submission error: ${err}`);
     } finally {
@@ -297,6 +323,9 @@ export const App: React.FC = () => {
         adminStats={adminStats}
         onOpenAdmin={() => setShowAdminModal(true)}
         onUnlockAdmin={handleUnlockAdmin}
+        isVip={vipStatus?.is_vip}
+        vipDaysLeft={vipStatus?.days_left}
+        onOpenVipModal={() => setShowVipModal(true)}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-10">
@@ -701,6 +730,18 @@ export const App: React.FC = () => {
           isLoading={isAdminLoading}
         />
       )}
+
+      <VipUpgradeModal
+        isOpen={showVipModal}
+        onClose={() => setShowVipModal(false)}
+        userId={getUserId()}
+        isVip={vipStatus?.is_vip || false}
+        vipDetails={vipStatus}
+        onActivated={() => {
+          fetchVipStatus();
+          setShowVipModal(false);
+        }}
+      />
     </div>
   );
 };

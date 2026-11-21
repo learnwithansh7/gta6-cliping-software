@@ -1,6 +1,8 @@
 import sqlite3
 import json
-from datetime import datetime, timezone
+import secrets
+import string
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from .config import DB_PATH
@@ -65,6 +67,20 @@ def init_db() -> None:
                 first_seen TEXT NOT NULL,
                 last_seen TEXT NOT NULL,
                 visit_count INTEGER DEFAULT 1
+            )
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS licenses (
+                key TEXT PRIMARY KEY,
+                plan_type TEXT NOT NULL,
+                duration_days INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                activated_at TEXT,
+                expires_at TEXT,
+                is_active INTEGER DEFAULT 1,
+                customer_label TEXT DEFAULT '',
+                used_by_user_id TEXT
             )
         """)
         conn.commit()
@@ -385,6 +401,154 @@ def get_admin_stats() -> Dict[str, Any]:
             "recent_visitors": recent_visitors,
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
+
+# ==================== VIP LICENSE SYSTEM ==================== #
+
+def generate_license_key(plan_type: str = "monthly") -> str:
+    prefix = "VIP-7D" if plan_type == "weekly" else "VIP-30D"
+    chars = "".join(c for c in string.ascii_uppercase + string.digits if c not in "0O1I")
+    rand_part = "".join(secrets.choice(chars) for _ in range(4))
+    return f"{prefix}-{rand_part}"
+
+def create_license(plan_type: str, duration_days: int, label: str = "") -> Dict[str, Any]:
+    key = generate_license_key(plan_type)
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO licenses (key, plan_type, duration_days, created_at, customer_label, is_active)
+            VALUES (?, ?, ?, ?, ?, 1)
+        """, (key, plan_type, duration_days, now, label.strip()))
+        conn.commit()
+    return get_license(key)
+
+def get_license(key: str) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM licenses WHERE key = ?", (key.strip().upper(),))
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+def list_licenses(limit: int = 100) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT * FROM licenses
+            ORDER BY created_at DESC
+            LIMIT ?
+        """, (limit,))
+        return [dict(r) for r in cursor.fetchall()]
+
+def revoke_license(key: str) -> bool:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("UPDATE licenses SET is_active = 0 WHERE key = ?", (key.strip().upper(),))
+        conn.commit()
+        return cursor.rowcount > 0
+
+def verify_and_claim_license(key: str, user_id: str) -> Dict[str, Any]:
+    key_clean = key.strip().upper()
+    user_id_clean = user_id.strip()
+    if not user_id_clean or user_id_clean == "anonymous":
+        return {"success": False, "error": "Invalid user ID"}
+    
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM licenses WHERE key = ?", (key_clean,))
+        row = cursor.fetchone()
+        if not row:
+            return {"success": False, "error": "Invalid VIP Key. Please check and try again."}
+        
+        lic = dict(row)
+        if not lic["is_active"]:
+            return {"success": False, "error": "This VIP Key has been revoked or is no longer active."}
+        
+        now = datetime.now(timezone.utc)
+        
+        # If already claimed
+        if lic["activated_at"]:
+            if lic["used_by_user_id"] != user_id_clean:
+                return {"success": False, "error": "This VIP Key has already been bound to another account/browser."}
+            
+            # Check expiration
+            expires_at = datetime.fromisoformat(lic["expires_at"])
+            if now > expires_at:
+                return {"success": False, "error": "This VIP Key has expired."}
+            
+            days_left = max(1, int(round((expires_at - now).total_seconds() / 86400)))
+            return {
+                "success": True,
+                "already_claimed": True,
+                "plan_type": lic["plan_type"],
+                "expires_at": lic["expires_at"],
+                "days_left": days_left
+            }
+        
+        # New first-time activation
+        activated_at = now.isoformat()
+        expires_at_dt = now + timedelta(days=lic["duration_days"])
+        expires_at = expires_at_dt.isoformat()
+        cursor.execute("""
+            UPDATE licenses
+            SET activated_at = ?, expires_at = ?, used_by_user_id = ?
+            WHERE key = ?
+        """, (activated_at, expires_at, user_id_clean, key_clean))
+        conn.commit()
+        
+        return {
+            "success": True,
+            "already_claimed": False,
+            "plan_type": lic["plan_type"],
+            "expires_at": expires_at,
+            "days_left": lic["duration_days"]
+        }
+
+def get_user_vip_status(user_id: str) -> Dict[str, Any]:
+    user_id_clean = (user_id or "").strip()
+    if not user_id_clean or user_id_clean == "anonymous":
+        return {"is_vip": False, "plan_type": None, "expires_at": None, "days_left": 0}
+    
+    now = datetime.now(timezone.utc)
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT * FROM licenses
+            WHERE used_by_user_id = ? AND is_active = 1 AND activated_at IS NOT NULL
+            ORDER BY expires_at DESC
+            LIMIT 1
+        """, (user_id_clean,))
+        row = cursor.fetchone()
+        if not row:
+            return {"is_vip": False, "plan_type": None, "expires_at": None, "days_left": 0}
+        
+        lic = dict(row)
+        expires_at = datetime.fromisoformat(lic["expires_at"])
+        if now > expires_at:
+            return {"is_vip": False, "plan_type": lic["plan_type"], "expires_at": lic["expires_at"], "expired": True, "days_left": 0}
+        
+        days_left = max(1, int(round((expires_at - now).total_seconds() / 86400)))
+        return {
+            "is_vip": True,
+            "plan_type": lic["plan_type"],
+            "expires_at": lic["expires_at"],
+            "days_left": days_left,
+            "key": lic["key"]
+        }
+
+def get_user_jobs_today_count(user_id: str) -> int:
+    user_id_clean = (user_id or "").strip()
+    if not user_id_clean or user_id_clean == "anonymous":
+        return 0
+    # Last 24 hours
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT COUNT(*) as cnt FROM jobs
+            WHERE user_id = ? AND created_at >= ? AND status != 'failed'
+        """, (user_id_clean, since))
+        row = cursor.fetchone()
+        return row["cnt"] if row else 0
 
 # Ensure database tables and migrations run on import
 init_db()
