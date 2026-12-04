@@ -54,10 +54,22 @@ def init_db() -> None:
                 thumb_path TEXT,
                 template TEXT DEFAULT 'classic-white',
                 action_captions TEXT DEFAULT '[]',
+                youtube_video_id TEXT,
+                youtube_url TEXT,
+                youtube_title TEXT,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (job_id) REFERENCES jobs (id) ON DELETE CASCADE
             )
         """)
+        for col_sql in (
+            "ALTER TABLE clips ADD COLUMN youtube_video_id TEXT",
+            "ALTER TABLE clips ADD COLUMN youtube_url TEXT",
+            "ALTER TABLE clips ADD COLUMN youtube_title TEXT",
+        ):
+            try:
+                cursor.execute(col_sql)
+            except Exception:
+                pass
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS visitors (

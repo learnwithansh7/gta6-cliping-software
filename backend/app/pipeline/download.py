@@ -100,15 +100,15 @@ def download_or_fetch(
             range_tuple = (s_from, s_to)
             sec_tag = f"_sec_{int(s_from)}_{int(s_to)}"
 
-    # Quality format selection: prioritize highest bitrate stream and merge cleanly into MP4
+    # Quality format selection: prioritize MP4/M4A streams for reliable ffmpeg range slicing
     if quality == "ultra":
-        download_format = 'bestvideo[height>=1440]+bestaudio/bestvideo+bestaudio/best'
+        download_format = 'bestvideo[height>=1440][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height>=1440]+bestaudio/bestvideo+bestaudio/best'
         q_tag = "_ultra"
     elif quality == "fast":
-        download_format = 'bestvideo[height<=720]+bestaudio/best[height<=720]/best'
+        download_format = 'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best'
         q_tag = "_fast"
     else:  # "hd" (Default 1080p Recommended)
-        download_format = 'bestvideo[height<=1080]+bestaudio/bestvideo+bestaudio/best'
+        download_format = 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best'
         q_tag = "_hd"
 
     expected_video_path = DOWNLOADS_DIR / f"{url_hash}{sec_tag}{q_tag}.mp4"
@@ -136,6 +136,7 @@ def download_or_fetch(
         'skip_download': True,
         'socket_timeout': 15,
         'retries': 2,
+        'js_runtimes': {'node': {}},
     }
     if cookie_file.exists():
         logger.info(f"Using cookies file: {cookie_file}")
@@ -248,6 +249,7 @@ def download_or_fetch(
         'progress_hooks': [ydl_progress_hook],
         'concurrent_fragment_downloads': 5,
         'buffersize': 1024 * 1024,
+        'js_runtimes': {'node': {}},
     }
     if cookie_file.exists():
         ydl_opts_download['cookiefile'] = str(cookie_file)
@@ -269,7 +271,20 @@ def download_or_fetch(
         logger.error(f"Download timed out after {dl_timeout}s for {url}")
         raise RuntimeError(f"Download timed out (exceeded {dl_timeout}s). Video source is slow or rate-limited; please try another video or live stream.")
     except Exception as e:
-        raise RuntimeError(f"Download failed: {str(e)}")
+        err_str = str(e)
+        if "ffmpeg exited with code" in err_str and range_tuple:
+            logger.warning(f"Primary range download failed ({err_str}); retrying with progressive mp4 format...")
+            fallback_opts = dict(ydl_opts_download)
+            fallback_opts['format'] = 'best[height<=720][ext=mp4]/best[ext=mp4]/best'
+            try:
+                with yt_dlp.YoutubeDL(fallback_opts) as ydl_fb:
+                    with ThreadPoolExecutor(max_workers=1) as dl_pool:
+                        fut = dl_pool.submit(ydl_fb.download, [url])
+                        fut.result(timeout=dl_timeout)
+            except Exception as fb_err:
+                raise RuntimeError(f"Download failed: {str(fb_err)}")
+        else:
+            raise RuntimeError(f"Download failed: {err_str}")
 
     # Locate output file
     if expected_video_path.exists():

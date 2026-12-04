@@ -27,7 +27,11 @@
   - **Hype Keywords**: Detects high-energy gaming phrases ("no way", "bro", "let's go", "wait", "holy shit", "again", etc.).
   - **Hook Opening**: Analyzes sentence structure for strong questions (`?`), exclamations (`!`), or numeric claims.
   - **Heatmap**: Leverages YouTube's "most replayed" viewer retention heatmap peaks.
-  - **Optional Gemini AI**: Semantic Hook / Flow / Value / Trend rating with automatic silent fallback to rules.
+  - **Optional Free Web-Cloud AI (`Duck.ai`, `Gemini`, `ChatGPT`, `Claude`)**: Semantic Hook / Flow / Value / Trend rating with zero paid API keys and automatic fallback to rule-based scoring.
+- **📺 Direct YouTube Shorts Upload & AI SEO**:
+  - Connect your YouTube channel via Google OAuth 2.0 (`client_secret.json`).
+  - Automatically generates short viral **Titles** with `#shorts`, keyword-rich **Descriptions** with hashtags, and **25+ viral SEO tags** using Free Web-Cloud AI.
+  - Upload or schedule vertical `1080x1920` Shorts directly from any clip card.
 - **Low-RAM CPU Engine (8 GB RAM Friendly)**:
   - Runs 100% on CPU without requiring an expensive GPU.
   - Whisper speech recognition in `int8` quantization (`tiny`, `base`, or `small`).

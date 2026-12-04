@@ -6,9 +6,8 @@ import { ClipCard } from './components/ClipCard';
 import { LayoutEditorModal } from './components/LayoutEditorModal';
 import { SettingsModal } from './components/SettingsModal';
 import { LiveMonitor } from './components/LiveMonitor';
-import { AdminStatsModal } from './components/AdminStatsModal';
-import { VipUpgradeModal } from './components/VipUpgradeModal';
-import { Job, Clip, Template } from './types';
+import { YouTubeUploadModal } from './components/YouTubeUploadModal';
+import { Job, Clip, Template, YouTubeStatus } from './types';
 
 export const App: React.FC = () => {
   const [url, setUrl] = useState('');
@@ -34,70 +33,19 @@ export const App: React.FC = () => {
   // Modals
   const [showLayoutModal, setShowLayoutModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [showVipModal, setShowVipModal] = useState(false);
-  const [vipStatus, setVipStatus] = useState<any>(null);
+  const [youtubeStatus, setYoutubeStatus] = useState<YouTubeStatus | null>(null);
+  const [showYouTubeModal, setShowYouTubeModal] = useState(false);
+  const [selectedClipForYT, setSelectedClipForYT] = useState<Clip | null>(null);
   const [geminiKey, setGeminiKey] = useState(localStorage.getItem('gemini_key') || '');
   const [whisperModel, setWhisperModel] = useState(localStorage.getItem('whisper_model') || 'tiny');
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  // Admin Controls (Visible ONLY when ?admin=ansh7 is in the URL)
-  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const hasAdminParam = urlParams.get('admin') === 'ansh7' || urlParams.get('key') === 'ansh7';
-    if (!hasAdminParam) {
-      // Clear any stored token so the normal link is 100% clean for regular visitors
-      localStorage.removeItem('gta_admin_token');
-      return false;
-    }
-    return true;
-  });
-  const [adminStats, setAdminStats] = useState<any>(null);
-  const [showAdminModal, setShowAdminModal] = useState(false);
-  const [adminModalTab, setAdminModalTab] = useState<'overview' | 'keys'>('overview');
-  const [isAdminLoading, setIsAdminLoading] = useState(false);
-
-  const fetchAdminStats = async () => {
-    if (!isAdmin) return;
-    setIsAdminLoading(true);
-    try {
-      const res = await fetch('/api/admin/stats', {
-        headers: { 'X-Admin-Key': 'ansh7' }
-      });
-      if (res.ok) {
-        setAdminStats(await res.json());
-      }
-    } catch (e) {
-      console.error('Failed to load admin telemetry:', e);
-    } finally {
-      setIsAdminLoading(false);
-    }
-  };
-
-  const handleUnlockAdmin = () => {
-    const pin = prompt('Enter Admin Secret PIN to unlock live telemetry:');
-    if (pin === 'ansh7') {
-      localStorage.setItem('gta_admin_token', 'ansh7');
-      setIsAdmin(true);
-      alert('👑 Admin Live Counter Unlocked!');
-    } else if (pin) {
-      alert('❌ Incorrect PIN.');
-    }
-  };
-
-  useEffect(() => {
-    if (isAdmin) {
-      fetchAdminStats();
-      const interval = setInterval(fetchAdminStats, 6000);
-      return () => clearInterval(interval);
-    }
-  }, [isAdmin]);
 
   // Load initial health & templates
   useEffect(() => {
     fetchHealth();
     fetchTemplates();
     fetchPastJobs();
-    fetchVipStatus();
+    fetchYouTubeStatus();
   }, []);
 
   // Polling active job
@@ -136,6 +84,15 @@ export const App: React.FC = () => {
     return () => clearInterval(interval);
   }, [activeJobId]);
 
+  const fetchYouTubeStatus = async () => {
+    try {
+      const res = await fetch('/api/youtube/status');
+      if (res.ok) setYoutubeStatus(await res.json());
+    } catch (e) {
+      console.error('Failed to fetch YouTube status:', e);
+    }
+  };
+
   const fetchHealth = async () => {
     try {
       const res = await fetch('/api/health');
@@ -157,19 +114,6 @@ export const App: React.FC = () => {
       localStorage.setItem('gta_clipper_user_id', uid);
     }
     return uid;
-  };
-
-  const fetchVipStatus = async () => {
-    try {
-      const res = await fetch('/api/license/status', {
-        headers: { 'X-User-Id': getUserId() }
-      });
-      if (res.ok) {
-        setVipStatus(await res.json());
-      }
-    } catch (e) {
-      console.error('Failed to load VIP status:', e);
-    }
   };
 
   const fetchPastJobs = async () => {
@@ -221,8 +165,7 @@ export const App: React.FC = () => {
       const res = await fetch(`/api/jobs/${activeJobId}/cancel`, {
         method: 'POST',
         headers: {
-          'X-User-Id': getUserId(),
-          ...(isAdmin ? { 'X-Admin-Key': 'ansh7' } : {})
+          'X-User-Id': getUserId()
         }
       });
       if (res.ok) {
@@ -266,11 +209,6 @@ export const App: React.FC = () => {
         }),
       });
 
-      if (res.status === 402) {
-        setShowVipModal(true);
-        return;
-      }
-
       if (!res.ok) {
         const err = await res.json();
         alert(err.detail || 'Failed to submit job.');
@@ -281,7 +219,6 @@ export const App: React.FC = () => {
       setActiveJobId(data.job_id);
       setClips([]);
       fetchPastJobs();
-      fetchVipStatus();
     } catch (err) {
       alert(`Submission error: ${err}`);
     } finally {
@@ -318,23 +255,14 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-dark-950 flex flex-col font-sans">
-      <Header 
-        health={health} 
+      <Header
+        health={health}
         onOpenSettings={() => setShowSettingsModal(true)}
-        isAdmin={isAdmin}
-        adminStats={adminStats}
-        onOpenAdmin={() => {
-          setAdminModalTab('overview');
-          setShowAdminModal(true);
+        youtubeStatus={youtubeStatus}
+        onOpenYouTube={() => {
+          setSelectedClipForYT(null);
+          setShowYouTubeModal(true);
         }}
-        onOpenKeyGen={() => {
-          setAdminModalTab('keys');
-          setShowAdminModal(true);
-        }}
-        onUnlockAdmin={handleUnlockAdmin}
-        isVip={vipStatus?.is_vip}
-        vipDaysLeft={vipStatus?.days_left}
-        onOpenVipModal={() => setShowVipModal(true)}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-10">
@@ -722,6 +650,10 @@ export const App: React.FC = () => {
                   clip={clip}
                   templates={templates}
                   onRerender={handleRerenderClip}
+                  onUploadYouTube={(c) => {
+                    setSelectedClipForYT(c);
+                    setShowYouTubeModal(true);
+                  }}
                 />
               ))}
             </div>
@@ -761,26 +693,20 @@ export const App: React.FC = () => {
         />
       )}
 
-      {showAdminModal && adminStats && (
-        <AdminStatsModal
-          isOpen={showAdminModal}
-          onClose={() => setShowAdminModal(false)}
-          stats={adminStats}
-          onRefresh={fetchAdminStats}
-          isLoading={isAdminLoading}
-          initialTab={adminModalTab}
-        />
-      )}
-
-      <VipUpgradeModal
-        isOpen={showVipModal}
-        onClose={() => setShowVipModal(false)}
-        userId={getUserId()}
-        isVip={vipStatus?.is_vip || false}
-        vipDetails={vipStatus}
-        onActivated={() => {
-          fetchVipStatus();
-          setShowVipModal(false);
+      <YouTubeUploadModal
+        isOpen={showYouTubeModal}
+        onClose={() => setShowYouTubeModal(false)}
+        clip={selectedClipForYT}
+        youtubeStatus={youtubeStatus}
+        onRefreshStatus={fetchYouTubeStatus}
+        onUploaded={(clipId, youtubeUrl, videoId, title) => {
+          setClips((prev) =>
+            prev.map((c) =>
+              c.id === clipId
+                ? { ...c, youtube_url: youtubeUrl, youtube_video_id: videoId, youtube_title: title }
+                : c
+            )
+          );
         }}
       />
     </div>

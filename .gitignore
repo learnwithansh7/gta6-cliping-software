@@ -33,6 +33,8 @@ wheels/
 data/downloads/*
 data/outputs/*
 data/work/*
+data/logs/*
+data/profiles/*
 data/*.mp4
 data/*.webm
 data/*.wav
@@ -40,7 +42,14 @@ data/*.jpg
 data/*.png
 data/*.db
 data/*.sqlite3
+data/*.json
+data/cookies.txt
 !data/.gitkeep
+
+# Local backups & credentials
+paid_feature_backup/
+client_secret*.json
+youtube_token.json
 
 # Node & Frontend
 frontend/node_modules/

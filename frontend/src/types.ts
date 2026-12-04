@@ -71,6 +71,21 @@ export interface Clip {
   srt_url: string;
   template: string;
   action_captions: ActionCaption[];
+  youtube_video_id?: string | null;
+  youtube_url?: string | null;
+  youtube_title?: string | null;
+}
+
+export interface YouTubeStatus {
+  has_client_secret: boolean;
+  connected: boolean;
+  channel?: {
+    id: string;
+    title: string;
+    custom_url?: string;
+    thumbnail?: string;
+    subscribers?: string;
+  } | null;
 }
 
 export interface Template {

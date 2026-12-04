@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
-import { Play, Download, RefreshCw, ChevronDown, ChevronUp, Sparkles, Volume2, Flame, Award, Sliders } from 'lucide-react';
+import { Play, Download, RefreshCw, ChevronDown, ChevronUp, Sparkles, Volume2, Flame, Award, Sliders, Youtube, ExternalLink } from 'lucide-react';
 import { Clip, Template } from '../types';
 
 interface ClipCardProps {
   clip: Clip;
   templates: Template[];
   onRerender: (clipId: string, start: number, end: number, template: string) => Promise<void>;
+  onUploadYouTube?: (clip: Clip) => void;
 }
 
-export const ClipCard: React.FC<ClipCardProps> = ({ clip, templates, onRerender }) => {
+export const ClipCard: React.FC<ClipCardProps> = ({ clip, templates, onRerender, onUploadYouTube }) => {
   const [showBreakdown, setShowBreakdown] = useState(false);
   const [showTrimModal, setShowTrimModal] = useState(false);
   const [trimStart, setTrimStart] = useState(clip.start);
@@ -202,23 +203,49 @@ export const ClipCard: React.FC<ClipCardProps> = ({ clip, templates, onRerender 
         )}
 
         {/* Action Buttons */}
-        <div className="pt-2 flex items-center gap-2">
-          <button
-            onClick={() => setShowTrimModal(!showTrimModal)}
-            className="flex-1 py-2 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold flex items-center justify-center space-x-1.5 transition"
-          >
-            <Sliders className="w-3.5 h-3.5" />
-            <span>Trim / Template</span>
-          </button>
+        <div className="pt-2 space-y-2">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowTrimModal(!showTrimModal)}
+              className="flex-1 py-2 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold flex items-center justify-center space-x-1.5 transition"
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>Trim / Template</span>
+            </button>
 
-          <a
-            href={clip.video_url}
-            download={`gta_reel_${clip.index_num}.mp4`}
-            className="py-2 px-3.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white text-xs font-bold flex items-center justify-center space-x-1.5 shadow-lg shadow-rose-950/30 transition"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download</span>
-          </a>
+            <a
+              href={clip.video_url}
+              download={`gta_reel_${clip.index_num}.mp4`}
+              className="py-2 px-3.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white text-xs font-bold flex items-center justify-center space-x-1.5 shadow-lg shadow-rose-950/30 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download</span>
+            </a>
+          </div>
+
+          {clip.youtube_url ? (
+            <a
+              href={clip.youtube_url}
+              target="_blank"
+              rel="noreferrer"
+              className="w-full py-2 px-3 rounded-xl bg-emerald-950/70 border border-emerald-500/40 hover:bg-emerald-900/60 text-emerald-300 text-xs font-bold flex items-center justify-center space-x-1.5 transition"
+            >
+              <Youtube className="w-3.5 h-3.5 text-red-400" />
+              <span>Uploaded • Watch on YouTube</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          ) : (
+            onUploadYouTube && (
+              <button
+                type="button"
+                onClick={() => onUploadYouTube(clip)}
+                className="w-full py-2 px-3 rounded-xl bg-red-600/90 hover:bg-red-500 text-white text-xs font-bold flex items-center justify-center space-x-1.5 transition shadow-lg shadow-red-950/30"
+              >
+                <Youtube className="w-3.5 h-3.5" />
+                <span>Upload to YouTube Shorts</span>
+              </button>
+            )
+          )}
         </div>
       </div>
     </div>

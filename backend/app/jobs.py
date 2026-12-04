@@ -76,6 +76,7 @@ def run_pipeline(
             clips_count=clips_count,
             progress_callback=lambda p, m: progress_callback(p, m, "Downloading")
         )
+        check_cancelled()
         update_job(job_id, metadata=metadata)
 
         # Stage 2: Audio & Energy Analysis (10-20%)

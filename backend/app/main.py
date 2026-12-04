@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Request, Response, status, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -40,19 +40,21 @@ from .db import (
     update_clip,
     update_job,
     record_visitor,
-    get_admin_stats,
-    create_license,
-    list_licenses,
-    revoke_license,
-    verify_and_claim_license,
-    get_user_vip_status,
-    get_user_jobs_today_count
+    get_admin_stats
 )
 from .jobs import run_pipeline
 from .live_jobs import live_stream_manager
 from .pipeline.captions import generate_clip_captions, load_template
 from .pipeline.render import render_vertical_clip
-from .llm import is_gemini_available
+from .llm import is_gemini_available, generate_short_metadata
+from .youtube import (
+    create_auth_url,
+    disconnect_youtube,
+    get_youtube_status,
+    handle_oauth_callback,
+    save_client_secret,
+    upload_short_to_youtube,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -166,42 +168,11 @@ ADMIN_SECRET_KEY = os.getenv("ADMIN_KEY", "ansh7").strip()
 class AdminAuthRequest(BaseModel):
     key: str
 
-class GenerateLicenseRequest(BaseModel):
-    plan_type: str = Field("monthly", description="weekly | monthly")
-    label: str = Field("", description="Optional customer name or phone")
-
-class ActivateLicenseRequest(BaseModel):
-    key: str = Field(..., description="VIP license key e.g. VIP-30D-XXXX")
-
 @app.post("/api/admin/auth")
 def admin_auth_route(req: AdminAuthRequest):
     if req.key.strip() == ADMIN_SECRET_KEY:
         return {"authenticated": True, "token": ADMIN_SECRET_KEY}
     raise HTTPException(status_code=401, detail="Invalid admin key")
-
-@app.post("/api/admin/keys/generate")
-def admin_generate_key(req: GenerateLicenseRequest, request: Request):
-    req_key = request.headers.get("x-admin-key")
-    if req_key != ADMIN_SECRET_KEY:
-        raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
-    duration = 7 if req.plan_type.lower() == "weekly" else 30
-    lic = create_license(plan_type=req.plan_type.lower(), duration_days=duration, label=req.label)
-    return lic
-
-@app.get("/api/admin/keys")
-def admin_list_keys(request: Request, limit: int = 100):
-    req_key = request.headers.get("x-admin-key")
-    if req_key != ADMIN_SECRET_KEY:
-        raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
-    return list_licenses(limit=limit)
-
-@app.delete("/api/admin/keys/{key}")
-def admin_revoke_key(key: str, request: Request):
-    req_key = request.headers.get("x-admin-key")
-    if req_key != ADMIN_SECRET_KEY:
-        raise HTTPException(status_code=403, detail="Forbidden: Admin access only")
-    revoked = revoke_license(key)
-    return {"success": revoked}
 
 @app.post("/api/admin/reset-analytics")
 def admin_reset_analytics_route(request: Request):
@@ -216,28 +187,6 @@ def admin_reset_analytics_route(request: Request):
         conn.commit()
     logger.info("Admin reset all visitor, job, and clip analytics to 0.")
     return {"success": True, "message": "All analytics reset to 0."}
-
-# ----------------- CUSTOMER VIP / LICENSE ROUTES ----------------- #
-@app.get("/api/license/status")
-def get_license_status_route(request: Request):
-    user_id = request.headers.get("x-user-id", "anonymous").strip()
-    status = get_user_vip_status(user_id)
-    today_jobs = get_user_jobs_today_count(user_id)
-    return {
-        **status,
-        "today_jobs": today_jobs,
-        "free_limit": 1
-    }
-
-@app.post("/api/license/activate")
-def activate_license_route(req: ActivateLicenseRequest, request: Request):
-    user_id = request.headers.get("x-user-id", "anonymous").strip()
-    if not user_id or user_id == "anonymous":
-        raise HTTPException(status_code=400, detail="Missing user ID. Please refresh page and try again.")
-    res = verify_and_claim_license(key=req.key, user_id=user_id)
-    if not res.get("success"):
-        raise HTTPException(status_code=400, detail=res.get("error", "Failed to activate VIP key."))
-    return res
 
 @app.get("/api/admin/stats")
 def get_admin_live_stats_route(request: Request, key: Optional[str] = None):
@@ -354,18 +303,6 @@ def trigger_manual_live_clip_route(request: Request, duration: Optional[float] =
 def create_new_job(req: CreateJobRequest, request: Request):
     user_id = request.headers.get("x-user-id", "anonymous").strip()
     
-    # VIP & Daily Limit Check
-    vip_status = get_user_vip_status(user_id)
-    is_vip = vip_status.get("is_vip", False)
-    
-    if not is_vip:
-        today_jobs = get_user_jobs_today_count(user_id)
-        if today_jobs >= 1:
-            raise HTTPException(
-                status_code=402,
-                detail="Daily limit reached! Free users can generate 1 video every 24 hours. Upgrade to VIP for unlimited generations, 1080p HD, and zero wait time."
-            )
-    
     # Avoid duplicate spamming if user re-submits while a job is running or queued
     user_jobs = list_jobs(user_id=user_id, limit=5)
     for existing in user_jobs:
@@ -384,8 +321,7 @@ def create_new_job(req: CreateJobRequest, request: Request):
         "from_middle": req.from_middle,
         "section": req.section,
         "whisper_model": req.whisper_model,
-        "quality": "hd" if is_vip else (req.quality or "hd"),
-        "is_vip": is_vip
+        "quality": req.quality or "hd"
     }
 
     create_job(job_id=job_id, url=req.url, options=options, user_id=user_id)
@@ -608,6 +544,166 @@ def update_job_layout(job_id: str, req: UpdateLayoutRequest):
     meta["layout"] = layout
     update_job(job_id, metadata=meta, log_msg="Manual layout boxes updated by user.")
     return {"status": "success", "layout": layout}
+
+# ----------------- YOUTUBE AUTOMATION & FREE AI ROUTES ----------------- #
+
+class YouTubeSuggestRequest(BaseModel):
+    model: str = Field("duck", description="Free AI model: duck | gemini | chatgpt | claude")
+
+class YouTubeUploadRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=100)
+    description: str = Field("", max_length=5000)
+    tags: List[str] = Field(default_factory=list)
+    privacy_status: str = Field("private", description="private | unlisted | public")
+    publish_at: Optional[str] = Field(None, description="Optional ISO-8601 UTC timestamp for scheduled publish")
+
+def _extract_clip_transcript(job_id: str, clip: Dict[str, Any]) -> str:
+    """Read spoken text for a clip from its .srt or job transcript.json."""
+    srt_path_str = clip.get("srt_path")
+    if srt_path_str and Path(srt_path_str).exists():
+        try:
+            raw = Path(srt_path_str).read_text(encoding="utf-8", errors="ignore")
+            lines = [
+                line.strip()
+                for line in raw.splitlines()
+                if line.strip() and not line.strip().isdigit() and "-->" not in line
+            ]
+            if lines:
+                return " ".join(lines)
+        except Exception:
+            pass
+
+    transcript_path = WORK_DIR / job_id / "transcript.json"
+    if transcript_path.exists():
+        try:
+            import json as _json
+            data = _json.loads(transcript_path.read_text(encoding="utf-8"))
+            c_start = float(clip.get("start", 0.0))
+            c_end = float(clip.get("end", 0.0))
+            words = [
+                w.get("word", "").strip()
+                for w in data.get("words", [])
+                if float(w.get("end", 0)) >= c_start and float(w.get("start", 0)) <= c_end
+            ]
+            if words:
+                return " ".join(words)
+        except Exception:
+            pass
+    return ""
+
+@app.get("/api/youtube/status")
+def youtube_status_route():
+    return get_youtube_status()
+
+@app.post("/api/youtube/client-secret")
+async def youtube_upload_client_secret(file: UploadFile = File(...)):
+    raw = await file.read()
+    try:
+        return save_client_secret(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@app.get("/api/youtube/auth-url")
+def youtube_auth_url_route(request: Request):
+    # Use the backend callback URL so Google OAuth Console only needs http://localhost:8000/api/youtube/callback
+    base_url = str(request.base_url).rstrip("/")
+    redirect_uri = f"{base_url}/api/youtube/callback"
+    try:
+        url = create_auth_url(redirect_uri=redirect_uri)
+        return {"auth_url": url, "redirect_uri": redirect_uri}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@app.get("/api/youtube/callback", response_class=HTMLResponse)
+def youtube_oauth_callback_route(request: Request, code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
+    if error:
+        return HTMLResponse(
+            f"<html><body style='background:#09090b;color:#f43f5e;font-family:sans-serif;padding:40px;text-align:center'>"
+            f"<h2>YouTube Connection Cancelled</h2><p>{error}</p>"
+            f"<script>if(window.opener){{window.opener.postMessage({{type:'yt-error',error:{error!r}}},'*');}}setTimeout(()=>window.close(),1500);</script>"
+            f"</body></html>"
+        )
+    if not code:
+        raise HTTPException(status_code=400, detail="Missing OAuth code.")
+
+    base_url = str(request.base_url).rstrip("/")
+    redirect_uri = f"{base_url}/api/youtube/callback"
+    try:
+        res = handle_oauth_callback(code=code, state=state, redirect_uri=redirect_uri)
+        ch_title = (res.get("channel") or {}).get("title", "YouTube Channel")
+        return HTMLResponse(
+            f"<html><body style='background:#09090b;color:#34d399;font-family:sans-serif;padding:40px;text-align:center'>"
+            f"<h2>Connected: {ch_title}</h2><p>You can close this window and upload Shorts directly from GTA Clipper.</p>"
+            f"<script>if(window.opener){{window.opener.postMessage({{type:'yt-connected'}},'*');}}setTimeout(()=>window.close(),1200);</script>"
+            f"</body></html>"
+        )
+    except Exception as exc:
+        logger.exception(f"YouTube OAuth callback failed: {exc}")
+        return HTMLResponse(
+            f"<html><body style='background:#09090b;color:#f43f5e;font-family:sans-serif;padding:40px;text-align:center'>"
+            f"<h2>YouTube Connection Failed</h2><p>{exc}</p></body></html>",
+            status_code=400,
+        )
+
+@app.post("/api/youtube/disconnect")
+def youtube_disconnect_route():
+    return disconnect_youtube()
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/youtube/suggest")
+def youtube_suggest_metadata_route(job_id: str, clip_id: str, req: YouTubeSuggestRequest):
+    clip = get_clip(clip_id)
+    if not clip or clip.get("job_id") != job_id:
+        raise HTTPException(status_code=404, detail="Clip not found")
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    source_title = (job.get("metadata") or {}).get("title") or "Gaming Stream Highlight"
+    transcript_text = _extract_clip_transcript(job_id, clip)
+    hooks = [ac.get("text", "") for ac in (clip.get("action_captions") or []) if ac.get("text")]
+
+    suggestion = generate_short_metadata(
+        transcript_text=transcript_text,
+        source_title=source_title,
+        meme_hooks=hooks,
+        model=req.model,
+    )
+    return suggestion
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/youtube/upload")
+def youtube_upload_clip_route(job_id: str, clip_id: str, req: YouTubeUploadRequest):
+    clip = get_clip(clip_id)
+    if not clip or clip.get("job_id") != job_id:
+        raise HTTPException(status_code=404, detail="Clip not found")
+
+    video_path = Path(clip.get("video_path") or "")
+    if not video_path.exists():
+        fallback_path = OUTPUTS_DIR / job_id / f"clip_{clip['index_num']:02d}.mp4"
+        if fallback_path.exists():
+            video_path = fallback_path
+
+    try:
+        result = upload_short_to_youtube(
+            video_path=video_path,
+            title=req.title,
+            description=req.description,
+            tags=req.tags,
+            privacy_status=req.privacy_status,
+            publish_at=req.publish_at,
+        )
+        update_clip(clip_id, {
+            "youtube_video_id": result["video_id"],
+            "youtube_url": result["url"],
+            "youtube_title": result["title"],
+        })
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        logger.exception(f"YouTube upload failed for clip {clip_id}: {exc}")
+        raise HTTPException(status_code=500, detail=f"YouTube upload failed: {exc}")
 
 # ----------------- HTTP 206 Partial Content (Streaming) ----------------- #
 
